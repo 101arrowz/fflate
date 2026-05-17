@@ -962,7 +962,7 @@ export interface AsyncDeflateOptions extends DeflateOptions, AsyncOptions {}
 /**
  * Options for decompressing DEFLATE data asynchronously
  */
-export interface AsyncInflateOptions extends AsyncOptions, InflateStreamOptions {
+export interface AsyncInflateOptions extends InflateStreamOptions, AsyncOptions {
   /**
    * The original size of the data. Currently, the asynchronous API disallows
    * writing into a buffer you provide; the best you can do is provide the
@@ -979,7 +979,7 @@ export interface AsyncGzipOptions extends GzipOptions, AsyncOptions {}
 /**
  * Options for decompressing GZIP data asynchronously
  */
-export interface AsyncGunzipOptions extends AsyncOptions, InflateStreamOptions {}
+export interface AsyncGunzipOptions extends InflateStreamOptions, AsyncOptions {}
 
 /**
  * Options for compressing data asynchronously into a Zlib format
@@ -1067,27 +1067,16 @@ type CachedWorker = {
 };
 
 const ch: CachedWorker[] = [];
-// clone bufs
-const cbfs = (v: Record<string, unknown>) => {
-  const tl: ArrayBuffer[] = [];
-  for (const k in v) {
-    if ((v[k] as Uint8Array).buffer) {
-      tl.push((v[k] = new (v[k].constructor as typeof u8)(v[k] as Uint8Array)).buffer);
-    }
-  }
-  return tl;
-}
-
 // use a worker to execute code
-const wrkr = <T, R>(fns: (() => unknown[])[], init: (ev: MessageEvent<T>) => void, id: number, cb: (err: FlateError, msg: R) => void) => {
+const wrkr = <R>(fns: (() => unknown[])[], init: string, id: number, cb: (err: FlateError, msg: R) => void) => {
   if (!ch[id]) {
-    let fnStr = '', td: Record<string, unknown> = {}, m = fns.length - 1;
-    for (let i = 0; i < m; ++i)
+    let fnStr = '', td: Record<string, unknown> = {};
+    for (let i = 0; i < fns.length; ++i)
       fnStr = wcln(fns[i], fnStr, td);
-    ch[id] = { c: wcln(fns[m], fnStr, td), e: td };
+    ch[id] = { c: fnStr, e: td };
   }
   const td = mrg({}, ch[id].e);
-  return wk(ch[id].c + ';onmessage=function(e){for(var k in e.data)self[k]=e.data[k];onmessage=' + init.toString() + '}', id, td, cbfs(td), cb);
+  return wk(ch[id].c + ';onmessage=function(e){for(var k in e.data)self[k]=e.data[k];' + init + '}', id, td, cb);
 }
 
 // base async inflate fn
@@ -1113,10 +1102,10 @@ const gopt = (o?: AsyncInflateOptions) => o && {
 };
 
 // async helper
-const cbify = <T extends AsyncOptions>(dat: Uint8Array, opts: T, fns: (() => unknown[])[], init: (ev: MessageEvent<[Uint8Array, T]>) => void, id: number, cb: FlateCallback) => {
-  const w = wrkr<[Uint8Array, T], Uint8Array<ArrayBuffer>>(
+const cbify = <T extends AsyncOptions>(dat: Uint8Array, opts: T, fns: (() => unknown[])[], exec: (ev: MessageEvent<[Uint8Array, T]>) => void, id: number, cb: FlateCallback) => {
+  const w = wrkr<Uint8Array<ArrayBuffer>>(
     fns,
-    init,
+    'onmessage=' + exec.toString(),
     id,
     (err, dat) => {
       w.terminate();
@@ -1130,34 +1119,40 @@ const cbify = <T extends AsyncOptions>(dat: Uint8Array, opts: T, fns: (() => unk
 type CmpDecmpStrm = Inflate | Deflate | Gzip | Gunzip | Zlib | Unzlib;
 
 // auto stream
-const astrm = (strm: CmpDecmpStrm) => {
-  strm.ondata = (dat, final) => (postMessage as Worker['postMessage'])([dat, final], [dat.buffer]);
-  return (ev: MessageEvent<[Uint8Array, boolean] | [0, boolean | undefined]>) => {
-    if (ev.data[0]) {
+const astrm = <T>(mkstrm: (init: T) => CmpDecmpStrm) => {
+  let strm: CmpDecmpStrm;
+  onmessage = (ev: MessageEvent<T | [Uint8Array, boolean] | [0, boolean | undefined]>) => {
+    if (!Array.isArray(ev.data)) {
+      strm = mkstrm(ev.data);
+      strm.ondata = (dat, final) => (postMessage as Worker['postMessage'])([dat, final], [dat.buffer]);
+    } else if (ev.data[0]) {
       strm.push(ev.data[0], ev.data[1]);
       (postMessage as Worker['postMessage'])([ev.data[0].length]);
-    } else (strm as Deflate | Gzip | Zlib).flush(ev.data[1])
-  }
+    } else {
+      (strm as Deflate | Gzip | Zlib).flush(ev.data[1]);
+    }
+  };
 }
 
 type Astrm = { ondata: AsyncFlateStreamHandler; push: (d: Uint8Array, f?: boolean) => void; terminate: AsyncTerminable; flush?: (sync?: boolean) => void; ondrain?: AsyncFlateDrainHandler; queuedSize: number; };
 
 // async stream attach
-const astrmify = <T>(fns: (() => unknown[])[], strm: Astrm, opts: T | 0, init: (ev: MessageEvent<T>) => void, id: number, flush: 0 | 1, ext?: (msg: unknown) => unknown) => {
+const astrmify = <T>(fns: (() => unknown[])[], strm: Astrm, opts: T | 0, mkstrm: (init: T) => CmpDecmpStrm, id: number, flush: 0 | 1, ext?: (msg: unknown) => unknown) => {
   let t: boolean;
-  const w = wrkr<T, [number] | [Uint8Array, boolean]>(
+  const w = wrkr<[number] | [Uint8Array<ArrayBuffer>, boolean]>(
     fns,
-    init,
+    '(' + astrm.toString() + ')(' + mkstrm.toString()  + ')',
     id,
-    (err, dat) => {
-      if (err) w.terminate(), strm.ondata.call(strm, err);
+    (e, dat) => {
+      if (!strm.ondata) err(5);
+      if (e) w.terminate(), strm.ondata(e, null, null);
       else if (!Array.isArray(dat)) ext(dat);
       else if (dat.length == 1) {
         strm.queuedSize -= dat[0];
         if (strm.ondrain) strm.ondrain(dat[0]);
       } else {
         if (dat[1]) w.terminate();
-        strm.ondata.call(strm, err, dat[0], dat[1]);
+        strm.ondata(e, dat[0], dat[1]);
       }
     }
   )
@@ -1165,10 +1160,12 @@ const astrmify = <T>(fns: (() => unknown[])[], strm: Astrm, opts: T | 0, init: (
   strm.queuedSize = 0;
   strm.push = (d, f) => {
     if (!strm.ondata) err(5);
-    if (t) strm.ondata(err(4, 0, 1), null, !!f);
+    if (t) strm.ondata(err(4, 0, 1), null, null);
     strm.queuedSize += d.length;
-    // can fail for cross-realm Uint8Array, but ok - only a small performance penalty
-    w.postMessage([d, t = f], d.buffer instanceof ArrayBuffer ? [d.buffer] : []);
+    w.postMessage(
+      [d, t = f],
+      Object.prototype.toString.call(d.buffer) == '[object ArrayBuffer]' ? [d.buffer as ArrayBuffer] : []
+    );
   };
   strm.terminate = () => { w.terminate(); };
   if (flush) {
@@ -1389,13 +1386,10 @@ export class AsyncDeflate {
    */
   constructor(cb?: AsyncFlateStreamHandler);
   constructor(opts?: DeflateOptions | AsyncFlateStreamHandler, cb?: AsyncFlateStreamHandler) {
-    astrmify([
+    astrmify<DeflateOptions>([
       bDflt,
-      () => [astrm, Deflate]
-    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), ev => {
-      const strm = new Deflate(ev.data);
-      onmessage = astrm(strm);
-    }, 6, 1);
+      () => [Deflate]
+    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), o => new Deflate(o), 6, 1);
   }
 
   /**
@@ -1551,13 +1545,10 @@ export class AsyncInflate {
    */
   constructor(cb?: AsyncFlateStreamHandler);
   constructor(opts?: InflateStreamOptions | AsyncFlateStreamHandler, cb?: AsyncFlateStreamHandler) {
-    astrmify([
+    astrmify<InflateStreamOptions>([
       bInflt,
-      () => [astrm, Inflate]
-    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), ev => {
-      const strm = new Inflate(ev.data);
-      onmessage = astrm(strm);
-    }, 7, 0);
+      () => [Inflate]
+    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), o => new Inflate(o), 7, 0);
   }
 
   /**
@@ -1707,14 +1698,11 @@ export class AsyncGzip {
    */
   constructor(cb?: AsyncFlateStreamHandler);
   constructor(opts?: GzipOptions | AsyncFlateStreamHandler, cb?: AsyncFlateStreamHandler) {
-    astrmify([
+    astrmify<GzipOptions>([
       bDflt,
       gze,
-      () => [astrm, Deflate, Gzip]
-    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), ev => {
-      const strm = new Gzip(ev.data);
-      onmessage = astrm(strm);
-    }, 8, 1);
+      () => [Deflate, Gzip]
+    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), o => new Gzip(o), 8, 1);
   }
 
   /**
@@ -1889,14 +1877,14 @@ export class AsyncGunzip {
    */
   constructor(cb?: AsyncFlateStreamHandler);
   constructor(opts?: GunzipStreamOptions | AsyncFlateStreamHandler, cb?: AsyncFlateStreamHandler) {
-    astrmify([
+    astrmify<GunzipStreamOptions>([
       bInflt,
       guze,
-      () => [astrm, Inflate, Gunzip]
-    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), ev => {
-      const strm = new Gunzip(ev.data);
+      () => [Inflate, Gunzip]
+    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), o => {
+      const strm = new Gunzip(o);
       strm.onmember = (offset) => (postMessage as Worker['postMessage'])(offset);
-      onmessage = astrm(strm);
+      return strm;
     }, 9, 0, offset => this.onmember && this.onmember(offset as number));
   }
 
@@ -2047,14 +2035,11 @@ export class AsyncZlib {
    */
   constructor(cb?: AsyncFlateStreamHandler);
   constructor(opts?: ZlibOptions | AsyncFlateStreamHandler, cb?: AsyncFlateStreamHandler) {
-    astrmify([
+    astrmify<ZlibOptions>([
       bDflt,
       zle,
-      () => [astrm, Deflate, Zlib]
-    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), ev => {
-      const strm = new Zlib(ev.data);
-      onmessage = astrm(strm);
-    }, 10, 1);
+      () => [Deflate, Zlib]
+    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), o => new Zlib(o), 10, 1);
   }
 
   /**
@@ -2199,14 +2184,11 @@ export class AsyncUnzlib {
    */
   constructor(cb?: AsyncFlateStreamHandler);
   constructor(opts?: UnzlibStreamOptions | AsyncFlateStreamHandler, cb?: AsyncFlateStreamHandler) {
-    astrmify([
+    astrmify<UnzlibStreamOptions>([
       bInflt,
       zule,
-      () => [astrm, Inflate, Unzlib]
-    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), ev => {
-      const strm = new Unzlib(ev.data);
-      onmessage = astrm(strm);
-    }, 11, 0);
+      () => [Inflate, Unzlib]
+    ], this as unknown as Astrm, StrmOpt.call(this, opts, cb), o => new Unzlib(o), 11, 0);
   }
 
   /**
@@ -3035,7 +3017,7 @@ export class ZipDeflate implements ZipInputFile {
     try {
       this.d.push(chunk, final);
     } catch(e) {
-      this.ondata(e, null, final);
+      this.ondata(e, null, null);
     }
   }
 
@@ -3144,13 +3126,13 @@ export class Zip {
   add(file: ZipInputFile) {
     if (!this.ondata) err(5);
     // finishing or finished
-    if (this.d & 2) this.ondata(err(4 + (this.d & 1) * 8, 0, 1), null, false);
+    if (this.d & 2) this.ondata(err(4 + (this.d & 1) * 8, 0, 1), null, null);
     else {
       const f = strToU8(file.filename), fl = f.length;
       const com = file.comment, o = com && strToU8(com);
       const u = fl != file.filename.length || (o && (com.length != o.length));
       const hl = fl + exfl(file.extra) + 30;
-      if (fl > 65535) this.ondata(err(11, 0, 1), null, false);
+      if (fl > 65535) this.ondata(err(11, 0, 1), null, null);
       const header = new u8(hl);
       wzh(header, 0, file, f, u, -1);
       let chks: Uint8Array<ArrayBuffer>[] = [header];
@@ -3210,7 +3192,7 @@ export class Zip {
    */
   end() {
     if (this.d & 2) {
-      this.ondata(err(4 + (this.d & 1) * 8, 0, 1), null, true);
+      this.ondata(err(4 + (this.d & 1) * 8, 0, 1), null, null);
       return;
     }
     if (this.d) this.e();
@@ -3556,7 +3538,7 @@ export class UnzipInflate implements UnzipDecoder {
     try {
       this.i.push(chunk, final);
     } catch(e) {
-      this.ondata(e, null, final);
+      this.ondata(e, null, null);
     }
   }
 }
@@ -3588,7 +3570,11 @@ export class AsyncUnzipInflate implements UnzipDecoder {
 
   push(chunk: Uint8Array, final: boolean) {
     if ((this.i as AsyncInflate).terminate) chunk = slc(chunk, 0);
-    this.i.push(chunk, final);
+    try {
+      this.i.push(chunk, final);
+    } catch (e) {
+      this.ondata(e, null, null);
+    }
   }
 }
 
@@ -3666,7 +3652,7 @@ export class Unzip {
                 if (!sc) file.ondata(null, et, true);
                 else {
                   const ctr = this.o[cmp];
-                  if (!ctr) file.ondata(err(14, 'unknown compression type ' + cmp, 1), null, false);
+                  if (!ctr) file.ondata(err(14, 'unknown compression type ' + cmp, 1), null, null);
                   d = sc < 0 ? new ctr(fn) : new ctr(fn, sc, su);
                   d.ondata = (err, dat, final) => { file.ondata(err, dat, final); }
                   for (const dat of chks) d.push(dat, false);

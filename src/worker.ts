@@ -1,6 +1,6 @@
 const ch2: Record<string, string> = {};
 
-export default <T>(c: string, id: number, msg: unknown, transfer: ArrayBuffer[], cb: (err: Error, msg: T) => void) => {
+export default <T>(c: string, id: number, msg: unknown, cb: (err: Error, msg: T) => void) => {
   const w = new Worker(ch2[id] ||= URL.createObjectURL(
     new Blob([
       c + ';addEventListener("error",function(e){e=e.error;postMessage({$e$:[e.message,e.code,e.stack]})})'
@@ -15,6 +15,6 @@ export default <T>(c: string, id: number, msg: unknown, transfer: ArrayBuffer[],
       cb(err, null);
     } else cb(null, d);
   }
-  w.postMessage(msg, transfer);
+  w.postMessage(msg);
   return w;
 }
