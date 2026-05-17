@@ -1020,7 +1020,7 @@ const dopt = (dat: Uint8Array, opt: DeflateOptions, pre: number, post: number, s
 
 // Walmart object spread
 const mrg = <A, B>(a: A, b: B) => {
-  const o = {} as Record<string, unknown>;
+  const o: Record<string, unknown> = {};
   for (const k in a) o[k] = a[k];
   for (const k in b) o[k] = b[k];
   return o as A & B;
@@ -3271,7 +3271,7 @@ export function zip(data: AsyncZippable, cb: FlateCallback): AsyncTerminable;
 export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, cb?: FlateCallback) {
   if (!cb) cb = opts as FlateCallback, opts = {};
   if (typeof cb != 'function') err(7);
-  const r: FlatZippable<true> = {};
+  const r: FlatZippable<true> = Object.create(null);
   fltn(data, '', r, opts as AsyncZipOptions);
   const k = Object.keys(r);
   let lft = k.length, o = 0, tot = 0;
@@ -3356,7 +3356,7 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
  */
 export function zipSync(data: Zippable, opts?: ZipOptions) {
   if (!opts) opts = {};
-  const r: FlatZippable<false> = {};
+  const r: FlatZippable<false> = Object.create(null);
   const files: ZipDat[] = [];
   fltn(data, '', r, opts);
   let o = 0;
@@ -3747,7 +3747,7 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
   const tAll = () => {
     for (let i = 0; i < term.length; ++i) term[i]();
   }
-  const files: Unzipped = {};
+  const files: Unzipped = Object.create(null);
   let cbd: UnzipCallback = (a, b) => {
     mt(() => { cb(a, b); });
   }
@@ -3806,7 +3806,7 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
         } else cbl(err(14, 'unknown compression type ' + c, 1), null);
       } else cbl(null, null);
     }
-  } else cbd(null, {});
+  } else cbd(null, files);
   return tAll;
 }
 
@@ -3818,13 +3818,13 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
  * @returns The decompressed files
  */
 export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
-  const files: Unzipped = {};
+  const files: Unzipped = Object.create(null);
   let e = data.length - 22;
   for (; b4(data, e) != 0x6054B50; --e) {
     if (!e || data.length - e > 65558) err(13);
   };
   let c = b2(data, e + 8);
-  if (!c) return {};
+  if (!c) return files;
   let o = b4(data, e + 16);
   let z = b4(data, e - 20) == 0x7064B50;
   if (z) {
