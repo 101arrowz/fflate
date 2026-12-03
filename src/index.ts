@@ -191,7 +191,8 @@ export const FlateErrorCode = {
   FilenameTooLong: 11,
   StreamFinishing: 12,
   InvalidZipData: 13,
-  UnknownCompressionMethod: 14
+  UnknownCompressionMethod: 14,
+  CommentTooLong: 15
 } as const;
 
 // error codes
@@ -209,8 +210,9 @@ const ec = [
   'date not in range 1980-2099',
   'filename too long',
   'stream finishing',
-  'invalid zip data'
-  // determined by unknown compression method
+  'invalid zip data',
+  , // determined by unknown compression method
+  'comment too long'
 ];
 
 /**
@@ -3148,6 +3150,7 @@ export class Zip {
     else {
       const f = strToU8(file.filename), fl = f.length;
       const com = file.comment, o = com && strToU8(com);
+      if (o && o.length > 65535) return this.ondata(err(15, 0, 1), null, false);
       const u = fl != file.filename.length || (o && (com.length != o.length));
       const hl = fl + exfl(file.extra) + 30;
       if (fl > 65535) this.ondata(err(11, 0, 1), null, false);
@@ -3334,6 +3337,10 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
         if (!--lft) cbf();
       }
     }
+    if (ms > 65535) {
+      cbl(err(15, 0, 1), null);
+      return tAll;
+    }
     if (s > 65535) cbl(err(11, 0, 1), null);
     if (!compression) cbl(null, file);
     else if (size < 160000) {
@@ -3368,6 +3375,7 @@ export function zipSync(data: Zippable, opts?: ZipOptions) {
     const com = p.comment, m = com && strToU8(com), ms = m && m.length;
     const exl = exfl(p.extra);
     if (s > 65535) err(11);
+    if (ms > 65535) err(15);
     const d = compression ? deflateSync(file, p) : file, l = d.length;
     const c = crc();
     c.p(file);
