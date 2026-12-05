@@ -1266,14 +1266,14 @@ export class Deflate {
     if (typeof opts == 'function') cb = opts as FlateStreamHandler, opts = {};
     this.ondata = cb;
     this.o = (opts as DeflateOptions) || {};
-    this.s = { l: 0, i: 32768, w: 32768, z: 32768 };
+    this.s = { l: 0, z: 0 };
     // Buffer length must always be 0 mod 32768 for index calculations to be correct when modifying head and prev
     // 98304 = 32768 (lookback) + 65536 (common chunk size)
     this.b = new u8(98304);
     if (this.o.dictionary) {
       const dict = this.o.dictionary.subarray(-32768);
-      this.b.set(dict, 32768 - dict.length);
-      this.s.i = 32768 - dict.length;
+      this.b.set(dict);
+      this.s.z = this.s.w = dict.length;
     }
   }
   private b: Uint8Array;
