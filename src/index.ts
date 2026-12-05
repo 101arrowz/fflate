@@ -732,10 +732,11 @@ const dflt = (dat: Uint8Array, lvl: number, plvl: number, pre: number, post: num
       st.r = (pos & 7) | w[(pos / 8) | 0] << 3;
       // shft(pos) now 1 less if pos & 7 != 0
       pos -= 7;
-      st.h = head, st.p = prev, st.i = i, st.w = wi;
+      st.h = head, st.p = prev, st.i = i;
     }
   } else {
-    for (let i = st.w || 0; i < s + lst; i += 65535) {
+    const z = Math.max(s, wi + lst);
+    for (let i = wi; i < z; i += 65535) {
       // end
       let e = i + 65535;
       if (e >= s) {
@@ -1340,7 +1341,7 @@ export class Deflate {
       const c = new u8(6);
       c[0] = this.s.r >> 3;
       // write empty, non-final type-0 block
-      const ep = wfblk(c, this.s.r & 7, et);
+      const ep = wfblk(c, (this.s.r & 7) + 1, et);
       this.s.r = 0;
       this.ondata(c.subarray(0, ep >> 3), false);
     }
