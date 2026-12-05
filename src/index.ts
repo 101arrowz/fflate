@@ -539,7 +539,8 @@ const wfblk = (out: Uint8Array, pos: number, dat: Uint8Array) => {
   // no need to write 00 as type: TypedArray defaults to 0
   const s = dat.length;
   const o = shft(pos + 2);
-  out[o] = s & 255;
+  // write has implicit & 255
+  out[o] = s;
   out[o + 1] = s >> 8;
   out[o + 2] = out[o] ^ 255;
   out[o + 3] = out[o + 1] ^ 255;
@@ -2743,11 +2744,14 @@ const dbf = (l: number) => l == 1 ? 3 : l < 6 ? 2 : l == 9 ? 1 : 0;
 // skip local zip header
 const slzh = (d: Uint8Array, b: number) => b + 30 + b2(d, b + 26) + b2(d, b + 28);
 
+// read zip date
+const rzd = (e: number) => new Date((e >> 25) + 1980, ((e >> 21) & 15) - 1, (e >> 16) & 31, (e >> 11) & 31, (e >> 5) & 63, (e & 31) << 1);
+
 // read zip header
 const zh = (d: Uint8Array, b: number, z: boolean) => {
   const fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = strFromU8(d.subarray(b + 46, b + 46 + fnl), !(b2(d, b + 8) & 2048)), es = b + 46 + fnl;
   const [sc, su, off] = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42));
-  return [b2(d, b + 10), sc, su, fn, es + efl + b2(d, b + 32), off] as const;
+  return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), off] as const;
 }
 
 // read zip64 header sizes
@@ -2795,7 +2799,7 @@ const wzh = (d: Uint8Array, b: number, f: ZHF, fn: Uint8Array, u: boolean, c: nu
   if (ce != null) d[b++] = 20, d[b++] = f.os;
   d[b] = 20, b += 2; // spec compliance? what's that?
   d[b++] = (f.flag << 1) | (c < 0 && 8), d[b++] = u && 8;
-  d[b++] = f.compression & 255, d[b++] = f.compression >> 8;
+  d[b++] = f.compression, d[b++] = f.compression >> 8;
   const dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
   if (y < 0 || y > 119) err(10);
   wbytes(d, b, (y << 25) | ((dt.getMonth() + 1) << 21) | (dt.getDate() << 16) | (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1)), b += 4;
@@ -3431,6 +3435,19 @@ export interface UnzipFileInfo {
   name: string;
 
   /**
+   * The compression format for the data stream. This number is determined by
+   * the spec in PKZIP's APPNOTE.txt, section 4.4.5. For example, 0 = no
+   * compression, 8 = deflate, 14 = LZMA. If the filter function returns true
+   * but this value is not 8, the unzip function will throw.
+   */
+  compression: number;
+
+  /**
+   * The last modification time of the file
+   */
+  mtime: Date;
+
+  /**
    * The compressed size of the file
    */
   size: number;
@@ -3439,14 +3456,6 @@ export interface UnzipFileInfo {
    * The original size of the file
    */
   originalSize: number;
-
-  /**
-   * The compression format for the data stream. This number is determined by
-   * the spec in PKZIP's APPNOTE.txt, section 4.4.5. For example, 0 = no
-   * compression, 8 = deflate, 14 = LZMA. If the filter function returns true
-   * but this value is not 8, the unzip function will throw.
-   */
-  compression: number;
 }
 
 /**
@@ -3477,6 +3486,11 @@ export interface UnzipFile {
    * decompression stream available for this method, start() will throw.
    */
   compression: number;
+
+  /**
+   * The last modification time of the file
+   */
+  mtime: Date;
 
   /**
    * The compressed size of the file. Will not be present for archives created
@@ -3637,7 +3651,7 @@ export class Unzip {
             const chks: Uint8Array[] = [];
             this.k.unshift(chks);
             f = 2;
-            let lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
+            const mt = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
             const fn = strFromU8(buf.subarray(i + 30, i += 30 + fnl), !u);
             let [sc, su,, z64] = z64hs(buf, i, es, 2, lsc, lsu, 0);
             if (dd) sc = -1 - z64;
@@ -3647,6 +3661,7 @@ export class Unzip {
             const file = {
               name: fn,
               compression: cmp,
+              mtime: mt,
               start: () => {
                 if (!file.ondata) err(5);
                 if (!sc) file.ondata(null, et, true);
@@ -3760,7 +3775,7 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
     }
     const fltr = opts && (opts as AsyncUnzipOptions).filter;
     for (let i = 0; i < c; ++i) {
-      const [c, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
+      const [c, mt, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
       o = no
       const cbl: FlateCallback = (e, d) => {
         if (e) {
@@ -3773,9 +3788,10 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
       }
       if (!fltr || fltr({
         name: fn,
+        compression: c,
+        mtime: mt,
         size: sc,
         originalSize: su,
-        compression: c
       })) {
         if (!c) cbl(null, slc(data, b, b + sc))
         else if (c == 8) {
@@ -3823,13 +3839,14 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   }
   const fltr = opts && opts.filter;
   for (let i = 0; i < c; ++i) {
-    const [c, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
+    const [c, mt, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
     o = no;
     if (!fltr || fltr({
       name: fn,
+      compression: c,
+      mtime: mt,
       size: sc,
       originalSize: su,
-      compression: c
     })) {
       if (!c) files[fn] = slc(data, b, b + sc);
       else if (c == 8) files[fn] = inflateSync(data.subarray(b, b + sc), { out: new u8(su) });
