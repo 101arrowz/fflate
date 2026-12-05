@@ -1348,7 +1348,7 @@ export class Deflate {
       const c = new u8(6);
       c[0] = this.s.r >> 3;
       // write empty, non-final type-0 block
-      const ep = wfblk(c, this.s.r, et);
+      const ep = wfblk(c, this.s.r & 7, et);
       this.s.r = 0;
       this.ondata(c.subarray(0, ep >> 3), false);
     }
@@ -3678,7 +3678,7 @@ export class Unzip {
           }
         }
       }
-      this.p = et
+      this.p = et;
       if (oc < 0) {
         const dat = f ? buf.subarray(0, is - 12 - (oc == -2 && 8) - (b4(buf, is - 16) == 0x8074B50 && 4)) : buf.subarray(0, i);
         if (add) add.push(dat, !!f);
