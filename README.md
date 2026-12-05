@@ -176,6 +176,8 @@ const gzipStream = new fflate.Gzip({ level: 9 }, (chunk, isLast) => {
 gzipStream.ondata = (chunk, final) => { ... }
 
 // Since this is synchronous, all errors will be thrown by stream.push()
+// There is no guaranteed relationship between input and output chunks;
+// each of these pushes may result in 0, 1, or many `.ondata` calls
 gzipStream.push(chunk1);
 gzipStream.push(chunk2);
 
