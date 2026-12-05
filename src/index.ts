@@ -631,12 +631,13 @@ type DeflateState = {
 
 // compresses data into a raw DEFLATE buffer
 const dflt = (dat: Uint8Array, lvl: number, plvl: number, pre: number, post: number, st: DeflateState) => {
-  const s = st.z || dat.length;
+  const s = st.z == null ? dat.length : st.z;
   const o = new u8(pre + s + 5 * (1 + Math.ceil(s / 7000)) + post);
   // writing to this writes to the output buffer
   const w = o.subarray(pre, o.length - post);
   const lst = st.l;
-  let pos = (st.r || 0) & 7;
+  //  bitpos                 waitdx
+  let pos = (st.r || 0) & 7, wi = st.w || 0;
   if (lvl) {
     if (pos) w[0] = st.r >> 3;
     const opt = deo[lvl - 1];
@@ -651,8 +652,8 @@ const dflt = (dat: Uint8Array, lvl: number, plvl: number, pre: number, post: num
     const syms = new i32(25000);
     // length/literal freq   distance freq
     const lf = new u16(288), df = new u16(32);
-    //  l/lcnt  exbits  index          l/lind  waitdx          blkpos
-    let lc = 0, eb = 0, i = st.i || 0, li = 0, wi = st.w || 0, bs = 0;
+    //  l/lcnt  exbits  index          l/lind  blkpos
+    let lc = 0, eb = 0, i = st.i || 0, li = 0, bs = wi;
     for (; i + 2 < s; ++i) {
       // hash value
       const hv = hsh(i);
@@ -1069,7 +1070,7 @@ type CachedWorker = {
 
 const ch: CachedWorker[] = [];
 // use a worker to execute code
-const wrkr = <R>(fns: (() => unknown[])[], init: string, id: number, cb: (err: FlateError, msg: R) => void) => {
+const wrkr = <R>(fns: (() => unknown[])[], init: string, exec: (...args: unknown[]) => unknown, id: number, cb: (err: FlateError, msg: R) => void) => {
   if (!ch[id]) {
     let fnStr = '', td: Record<string, unknown> = {};
     for (let i = 0; i < fns.length; ++i)
@@ -1077,7 +1078,7 @@ const wrkr = <R>(fns: (() => unknown[])[], init: string, id: number, cb: (err: F
     ch[id] = { c: fnStr, e: td };
   }
   const td = mrg({}, ch[id].e);
-  return wk(ch[id].c + ';onmessage=function(e){for(var k in e.data)self[k]=e.data[k];' + init + '}', id, td, cb);
+  return wk(ch[id].c + ';$x$=' + exec.toString() + ';onmessage=function(e){for(var k in e.data)self[k]=e.data[k];' + init + '}', id, td, cb);
 }
 
 // base async inflate fn
@@ -1106,7 +1107,8 @@ const gopt = (o?: AsyncInflateOptions) => o && {
 const cbify = <T extends AsyncOptions>(dat: Uint8Array, opts: T, fns: (() => unknown[])[], exec: (ev: MessageEvent<[Uint8Array, T]>) => void, id: number, cb: FlateCallback) => {
   const w = wrkr<Uint8Array<ArrayBuffer>>(
     fns,
-    'onmessage=' + exec.toString(),
+    'onmessage=$x$',
+    exec,
     id,
     (err, dat) => {
       w.terminate();
@@ -1119,30 +1121,17 @@ const cbify = <T extends AsyncOptions>(dat: Uint8Array, opts: T, fns: (() => unk
 
 type CmpDecmpStrm = Inflate | Deflate | Gzip | Gunzip | Zlib | Unzlib;
 
-// auto stream
-const astrm = <T>(mkstrm: (init: T) => CmpDecmpStrm) => {
-  let strm: CmpDecmpStrm;
-  onmessage = (ev: MessageEvent<T | [Uint8Array, boolean] | [0, boolean | undefined]>) => {
-    if (!Array.isArray(ev.data)) {
-      strm = mkstrm(ev.data);
-      strm.ondata = (dat, final) => (postMessage as Worker['postMessage'])([dat, final], [dat.buffer]);
-    } else if (ev.data[0]) {
-      strm.push(ev.data[0], ev.data[1]);
-      (postMessage as Worker['postMessage'])([ev.data[0].length]);
-    } else {
-      (strm as Deflate | Gzip | Zlib).flush(ev.data[1]);
-    }
-  };
-}
 
 type Astrm = { ondata: AsyncFlateStreamHandler; push: (d: Uint8Array, f?: boolean) => void; terminate: AsyncTerminable; flush?: (sync?: boolean) => void; ondrain?: AsyncFlateDrainHandler; queuedSize: number; };
 
 // async stream attach
 const astrmify = <T>(fns: (() => unknown[])[], strm: Astrm, opts: T | 0, mkstrm: (init: T) => CmpDecmpStrm, id: number, flush: 0 | 1, ext?: (msg: unknown) => unknown) => {
-  let t: boolean;
+  let t = 0;
   const w = wrkr<[number] | [Uint8Array<ArrayBuffer>, boolean]>(
     fns,
-    '(' + astrm.toString() + ')(' + mkstrm.toString()  + ')',
+    // unfortunately necessary to avoid minifier mangling $x$
+    'var s;onmessage=function(e){var m=e.data;Array.isArray(m)?m[0]?(s.push(m[0],m[1]),postMessage([m[0].length])):s.flush(m[1]):(s=$x$(m)).ondata=function(d,f){postMessage([d,f],[d.buffer])}}',
+    mkstrm,
     id,
     (e, dat) => {
       if (!strm.ondata) err(5);
@@ -1151,8 +1140,9 @@ const astrmify = <T>(fns: (() => unknown[])[], strm: Astrm, opts: T | 0, mkstrm:
       else if (dat.length == 1) {
         strm.queuedSize -= dat[0];
         if (strm.ondrain) strm.ondrain(dat[0]);
+        if (t == 3 && !strm.queuedSize) w.terminate();
       } else {
-        if (dat[1]) w.terminate();
+        if (dat[1]) t |= 2;
         strm.ondata(e, dat[0], dat[1]);
       }
     }
@@ -1163,8 +1153,9 @@ const astrmify = <T>(fns: (() => unknown[])[], strm: Astrm, opts: T | 0, mkstrm:
     if (!strm.ondata) err(5);
     if (t) strm.ondata(err(4, 0, 1), null, null);
     strm.queuedSize += d.length;
+    if (f) t |= 1;
     w.postMessage(
-      [d, t = f],
+      [d, f],
       Object.prototype.toString.call(d.buffer) == '[object ArrayBuffer]' ? [d.buffer as ArrayBuffer] : []
     );
   };
@@ -1325,7 +1316,7 @@ export class Deflate {
     }
     if (final) {
       // cleanup unneeded buffers/state to reduce memory usage
-      this.s = this.o = {} as DeflateState & DeflateOptions;
+      this.s = this.o = { l: 1 } as DeflateState & DeflateOptions;
       this.b = et;
     }
   }
@@ -3531,7 +3522,7 @@ export class UnzipPassThrough implements UnzipDecoder {
 }
 
 /**
- * Streaming DEFLATE decompression for ZIP archives. Prefer AsyncZipInflate for
+ * Streaming DEFLATE decompression for ZIP archives. Prefer AsyncUnzipInflate for
  * better performance.
  */
 export class UnzipInflate implements UnzipDecoder {
@@ -3593,7 +3584,15 @@ export class AsyncUnzipInflate implements UnzipDecoder {
 }
 
 /**
- * A ZIP archive decompression stream that emits files as they are discovered
+ * A ZIP archive decompression stream that emits files as they are discovered.
+ * 
+ * Note that streaming unzip is not officially supported by the PKZIP standard
+ * and will therefore not always work. In particular, streaming unzip is only
+ * guaranteed to work for ZIPs created by standard compression programs without
+ * streaming. ZIPs created with streaming may fail to decompress properly,
+ * particularly if they contain nested ZIPs, because streaming unzip relies on
+ * scanning the compressed archive for magic numbers denoting the end of each
+ * archived file in this case.
  */
 export class Unzip {
   private d: UnzipDecoder;
@@ -3649,7 +3648,8 @@ export class Unzip {
           const bf = b2(buf, i + 6), cmp = b2(buf, i + 8), u = bf & 2048, dd = bf & 8, fnl = b2(buf, i + 26), es = b2(buf, i + 28);
           if (l > i + 30 + fnl + es) {
             const chks: Uint8Array[] = [];
-            this.k.unshift(chks);
+            this.k[1] = this.k[0]
+            this.k[0] = chks;
             f = 2;
             const mt = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
             const fn = strFromU8(buf.subarray(i + 30, i += 30 + fnl), !u);
@@ -3724,7 +3724,6 @@ export class Unzip {
 }
 
 const mt = typeof queueMicrotask == 'function' ? queueMicrotask : typeof setTimeout == 'function' ? setTimeout : (fn: Function) => { fn(); };
-
 
 /**
  * Asynchronously decompresses a ZIP archive
