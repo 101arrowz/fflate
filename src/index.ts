@@ -3806,16 +3806,15 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
       })) {
         if (!c) cbl(null, slc(data, b, b + sc))
         else if (c == 8) {
-          const infl = data.subarray(b, b + sc);
           // Synchronously decompress under 512KB, or barely-compressed data
           if (su < 524288 || sc > 0.8 * su) {
             try {
-              cbl(null, inflateSync(infl, { out: new u8(su) }));
+              cbl(null, inflateSync(data.subarray(b, b + sc), { out: new u8(su) }));
             } catch(e) {
               cbl(e, null);
             }
           }
-          else term.push(inflate(infl, { size: su }, cbl));
+          else term.push(inflate(slc(data, b, b + sc), { size: su, consume: true }, cbl));
         } else cbl(err(14, 'unknown compression type ' + c, 1), null);
       } else cbl(null, null);
     }
