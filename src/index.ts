@@ -235,14 +235,16 @@ const err = (ind: number, msg?: string | 0, nt?: 1) => {
 
 // expands raw DEFLATE data
 const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8Array) => {
-  // source length       dict length
-  const sl = dat.length, dl = dict ? dict.length : 0;
-  if (!sl || st.f && !st.l) return buf || new u8(0);
-  const noBuf = !buf;
+  // source length       dict length                  total bits
+  const sl = dat.length, dl = dict ? dict.length : 0, tbts = sl * 8;
+  //    no buffer     final state
+  const noBuf = !buf, fst = st.i;
   // have to estimate size
-  const resize = noBuf || st.i != 2;
-  // no state
-  const noSt = st.i;
+  const resize = noBuf || fst != 2;
+  //  last chunk         bitpos           bytes
+  let final = st.f || 0, pos = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
+  // skip empty context
+  if (!sl || final && !lm) return noBuf ? new u8(0) : buf.subarray(0, st.b || 0);
   // Assumes roughly 33% compression ratio average
   if (noBuf) buf = new u8(sl * 3);
   // ensure buffer can fit at least l elements
@@ -256,10 +258,6 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
       buf = nbuf;
     }
   };
-  //  last chunk         bitpos           bytes
-  let final = st.f || 0, pos = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
-  // total bits
-  const tbts = sl * 8;
   do {
     if (!lm) {
       // BFINAL - this is only 1 when last chunk is next
@@ -271,7 +269,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
         // go to end of byte boundary
         const s = shft(pos) + 4, l = dat[s - 4] | (dat[s - 3] << 8), t = s + l;
         if (t > sl) {
-          if (noSt) err(0);
+          if (fst) err(0);
           break;
         }
         // ensure size
@@ -329,7 +327,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
         dm = hMap(dt, dbt, 1);
       } else err(1);
       if (pos > tbts) {
-        if (noSt) err(0);
+        if (fst) err(0);
         break;
       }
     }
@@ -343,7 +341,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
       const c = lm[bits16(dat, pos) & lms], sym = c >> 4;
       pos += c & 15;
       if (pos > tbts) {
-        if (noSt) err(0);
+        if (fst) err(0);
         break;
       }
       if (!c) err(2);
@@ -370,7 +368,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
           dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
         }
         if (pos > tbts) {
-          if (noSt) err(0);
+          if (fst) err(0);
           break;
         }
         if (resize) cbuf(bt + 131072);
@@ -1495,7 +1493,13 @@ export class Inflate {
     const bts = this.s.b;
     const dt = inflt(this.p, this.s, this.o);
     this.ondata(slc(dt, bts, this.s.b), this.d);
-    this.o = slc(dt, this.s.b - 32768), this.s.b = this.o.length;
+    this.o = new u8(dt.buffer, dt.byteOffset);
+    if (this.s.b > 262144) {
+      const w = this.o.subarray(this.s.b - 32768, this.s.b);
+      // cap rolling buffer at 512KiB if >1MiB
+      if (this.o.length > 1048575) this.o = new u8(524288);
+      this.o.set(w), this.s.b = 32768;
+    }
     this.p = slc(this.p, (this.s.p / 8) | 0), this.s.p &= 7;
   }
 
@@ -2300,6 +2304,7 @@ export class Decompress {
       if (this.p && this.p.length) {
         const n = new u8(this.p.length + chunk.length);
         n.set(this.p), n.set(chunk, this.p.length);
+        this.p = n;
       } else this.p = chunk;
       if (this.p.length > 2) {
         this.s = (this.p[0] == 31 && this.p[1] == 139 && this.p[2] == 8)
