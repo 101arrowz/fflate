@@ -425,10 +425,10 @@ const hTree = (d: Uint16Array, mb: number) => {
   }
   const s = t.length;
   const t2 = t.slice();
-  if (!s) return { t: et, l: 0 };
-  if (s == 1) {
-    const v = new u8(t[0].s + 1);
-    v[t[0].s] = 1;
+  if (s <= 1) {
+    const c = s && t[0].s;
+    const v = new u8(c + 1);
+    v[c] = 1;
     return { t: v, l: 1 };
   }
   t.sort((a, b) => a.f - b.f);
