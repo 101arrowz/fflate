@@ -191,7 +191,8 @@ export const FlateErrorCode = {
   FilenameTooLong: 11,
   StreamFinishing: 12,
   InvalidZipData: 13,
-  UnknownCompressionMethod: 14
+  UnknownCompressionMethod: 14,
+  CommentTooLong: 15
 } as const;
 
 // error codes
@@ -210,7 +211,8 @@ const ec = [
   'filename too long',
   'stream finishing',
   'invalid zip data'
-  // determined by unknown compression method
+  , // determined by unknown compression method
+  'comment too long'
 ];
 
 /**
@@ -3125,10 +3127,13 @@ export class Zip {
     if (this.d & 2) this.ondata(err(4 + (this.d & 1) * 8, 0, 1), null, null);
     else {
       const f = strToU8(file.filename), fl = f.length;
-      const com = file.comment, o = com && strToU8(com);
-      const u = fl != file.filename.length || (o && (com.length != o.length));
+      const com = file.comment, o = com && strToU8(com), ol = o ? o.length : 0;
+      const u = fl != file.filename.length || (o && (com.length != ol));
       const hl = fl + exfl(file.extra) + 30;
-      if (fl > 65535) this.ondata(err(11, 0, 1), null, null);
+      if (Math.max(fl, ol) > 65535) {
+        this.ondata(err(15 - ((fl > 65535) as unknown as number << 2), 0, 1), null, null);
+        return;
+      }
       const header = new u8(hl);
       wzh(header, 0, file, f, u, -1);
       let chks: Uint8Array<ArrayBuffer>[] = [header];
@@ -3289,7 +3294,7 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
     const c = crc(), size = file.length;
     c.p(file);
     const f = strToU8(fn), s = f.length;
-    const com = p.comment, m = com && strToU8(com), ms = m && m.length;
+    const com = p.comment, m = com && strToU8(com), ms = m ? m.length : 0;
     const exl = exfl(p.extra);
     const compression = p.level == 0 ? 0 : 8;
     const cbl = (e: FlateError, d: Uint8Array) => {
@@ -3308,12 +3313,12 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
           compression
         });
         o += 30 + s + exl + l;
-        tot += 76 + 2 * (s + exl) + (ms || 0) + l;
+        tot += 76 + 2 * (s + exl) + ms + l;
         if (!--lft) cbf();
       }
     }
-    if (s > 65535) cbl(err(11, 0, 1), null);
-    if (!compression) cbl(null, file);
+    if (Math.max(s, ms) > 65535) cbl(err(15 - ((s > 65535) as unknown as number << 2), 0, 1), null);
+    else if (!compression) cbl(null, file);
     else if (size < 160000) {
       try {
         cbl(null, deflateSync(file, p));
@@ -3343,9 +3348,10 @@ export function zipSync(data: Zippable, opts?: ZipOptions) {
     const [file, p] = r[fn];
     const compression = p.level == 0 ? 0 : 8;
     const f = strToU8(fn), s = f.length;
-    const com = p.comment, m = com && strToU8(com), ms = m && m.length;
+    const com = p.comment, m = com && strToU8(com), ms = m ? m.length : 0;
     const exl = exfl(p.extra);
     if (s > 65535) err(11);
+    if (ms > 65535) err(15);
     const d = compression ? deflateSync(file, p) : file, l = d.length;
     const c = crc();
     c.p(file);
@@ -3360,7 +3366,7 @@ export function zipSync(data: Zippable, opts?: ZipOptions) {
       compression
     }));
     o += 30 + s + exl + l;
-    tot += 76 + 2 * (s + exl) + (ms || 0) + l;
+    tot += 76 + 2 * (s + exl) + ms + l;
   }
   const out = new u8(tot + 22), oe = o, cdl = tot - o;
   for (let i = 0; i < files.length; ++i) {
