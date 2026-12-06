@@ -2489,6 +2489,13 @@ export interface UnzipOptions {
    * A filter function to extract only certain files from a ZIP archive
    */
   filter?: UnzipFileFilter;
+
+  /**
+   * A decoder for non-UTF-8 filenames found in this archive. This can usually
+   * be left unset; it is usually only useful to decode older archives with
+   * filenames outside the Latin alphabet.
+   */
+  filenameDecoder?: UnzipFilenameDecoder;
 }
 
 /**
@@ -2738,12 +2745,15 @@ const dbf = (l: number) => l == 1 ? 3 : l < 6 ? 2 : l == 9 ? 1 : 0;
 // skip local zip header
 const slzh = (d: Uint8Array, b: number) => b + 30 + b2(d, b + 26) + b2(d, b + 28);
 
+// decode zip string
+const dzs = (d: Uint8Array, u: number, c?: UnzipFilenameDecoder) => u ? strFromU8(d) : c ? c(d) : strFromU8(d, true);
+
 // read zip date
 const rzd = (e: number) => new Date((e >> 25) + 1980, ((e >> 21) & 15) - 1, (e >> 16) & 31, (e >> 11) & 31, (e >> 5) & 63, (e & 31) << 1);
 
 // read zip header
-const zh = (d: Uint8Array, b: number, z: boolean) => {
-  const fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = strFromU8(d.subarray(b + 46, b + 46 + fnl), !(b2(d, b + 8) & 2048)), es = b + 46 + fnl;
+const zh = (d: Uint8Array, b: number, c: UnzipFilenameDecoder | undefined, z: boolean) => {
+  const fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = dzs(d.subarray(b + 46, b + 46 + fnl), b2(d, b + 8) & 2048, c), es = b + 46 + fnl;
   const [sc, su, off] = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42));
   return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), off] as const;
 }
@@ -3465,6 +3475,14 @@ export interface UnzipFileInfo {
 export type UnzipFileFilter = (file: UnzipFileInfo) => boolean;
 
 /**
+ * A decoder for non-UTF-8 filenames in a ZIP archive. By default, such
+ * filenames are treated as Latin-1; a custom decoder may be used for
+ * ZIPs using alternative character encodings.
+ * @param encoded The filename to decode
+ */
+export type UnzipFilenameDecoder = (encoded: Uint8Array) => string;
+
+/**
  * Streaming file extraction from ZIP archives
  */
 export interface UnzipFile {
@@ -3660,7 +3678,7 @@ export class Unzip {
             this.k[0] = chks;
             f = 2;
             const mt = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
-            const fn = strFromU8(buf.subarray(i + 30, i += 30 + fnl), !u);
+            const fn = dzs(buf.subarray(i + 30, i += 30 + fnl), u, this.filenameDecoder);
             let [sc, su,, z64] = z64hs(buf, i, es, 2, lsc, lsu, 0);
             if (dd) sc = -1 - z64;
             i += es;
@@ -3729,6 +3747,13 @@ export class Unzip {
    * The handler to call whenever a file is discovered
    */
   onfile: UnzipFileHandler;
+
+  /**
+   * A decoder for non-UTF-8 filenames found in this archive. This can usually
+   * be left unset; it is usually only useful to decode older archives with
+   * filenames outside the Latin alphabet.
+   */
+  filenameDecoder?: UnzipFilenameDecoder;
 }
 
 const mt = typeof queueMicrotask == 'function' ? queueMicrotask : typeof setTimeout == 'function' ? setTimeout : (fn: Function) => { fn(); };
@@ -3782,8 +3807,9 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
       }
     }
     const fltr = opts && (opts as AsyncUnzipOptions).filter;
+    const fnd = opts && (opts as AsyncUnzipOptions).filenameDecoder;
     for (let i = 0; i < c; ++i) {
-      const [c, mt, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
+      const [c, mt, sc, su, fn, no, off] = zh(data, o, fnd, z), b = slzh(data, off);
       o = no;
       const cbl: FlateCallback = (e, d) => {
         if (e) {
@@ -3849,8 +3875,9 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
     }
   }
   const fltr = opts && opts.filter;
+  const fnd = opts && opts.filenameDecoder;
   for (let i = 0; i < c; ++i) {
-    const [c, mt, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
+    const [c, mt, sc, su, fn, no, off] = zh(data, o, fnd, z), b = slzh(data, off);
     o = no;
     if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
     if (!fltr || fltr({
