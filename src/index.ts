@@ -2436,13 +2436,14 @@ export interface ZipAttributes {
   os?: number;
 
   /**
-   * The file's attributes. These are traditionally somewhat complicated
-   * and platform-dependent, so using them is scarcely necessary. However,
-   * here is a representation of what this is, bit by bit:
+   * The file's attributes. These typically do not need to be set, and most
+   * decompressors will work without them. The top 16 bits are conventionally
+   * Unix `st_mode`; the bottom 16 bits are Windows attributes. Here is a
+   * representation of what this is, bit by bit:
    * 
    * `TTTTugtrwxrwxrwx0000000000ADVSHR`
    * 
-   * TTTT = file type (rarely useful)
+   * TTTT = file type (4 = directory, 8 = regular file)
    * 
    * u = setuid, g = setgid, t = sticky
    * 
@@ -2452,7 +2453,10 @@ export interface ZipAttributes {
    * 
    * A = archive, D = directory, V = volume label, S = system file, H = hidden, R = read-only
    * 
-   * If you want to set the Unix permissions, for instance, just bit shift by 16, e.g. 0o644 << 16.
+   * If you want to set the Unix attributes, for instance, just bit shift by
+   * 16, e.g. `0o100644 << 16`. For directory entries, use
+   * `(0o040755 << 16) | 0x10` to support both Windows and Unix.
+   * 
    * Note that attributes usually only work in conjunction with the `os` setting: you must use
    * `os` = 3 (Unix) if you want to set Unix permissions
    */
@@ -2760,7 +2764,7 @@ const rzd = (e: number) => new Date((e >> 25) + 1980, ((e >> 21) & 15) - 1, (e >
 const zh = (d: Uint8Array, b: number, c: UnzipFilenameDecoder | undefined, z: boolean) => {
   const fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = dzs(d.subarray(b + 46, b + 46 + fnl), b2(d, b + 8) & 2048, c), es = b + 46 + fnl;
   const [sc, su, off] = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42));
-  return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), off] as const;
+  return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), b4(d, b + 38), off] as const;
 }
 
 // read zip64 header sizes
@@ -3462,6 +3466,26 @@ export interface UnzipFileInfo {
   mtime: Date;
 
   /**
+   * The file's attributes. The top 16 bits are conventionally Unix `st_mode`;
+   * the bottom 16 bits are Windows attributes. Here is a representation of
+   * what this is, bit by bit:
+   * 
+   * `TTTTugtrwxrwxrwx0000000000ADVSHR`
+   * 
+   * 
+   * TTTT = file type (4 = directory, 8 = regular file)
+   * 
+   * u = setuid, g = setgid, t = sticky
+   * 
+   * rwx = user permissions, rwx = group permissions, rwx = other permissions
+   * 
+   * 0000000000 = unused
+   * 
+   * A = archive, D = directory, V = volume label, S = system file, H = hidden, R = read-only
+   */
+  attrs: number;
+
+  /**
    * The compressed size of the file
    */
   size: number;
@@ -3814,7 +3838,7 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
     const fltr = opts && (opts as AsyncUnzipOptions).filter;
     const fnd = opts && (opts as AsyncUnzipOptions).filenameDecoder;
     for (let i = 0; i < c; ++i) {
-      const [c, mt, sc, su, fn, no, off] = zh(data, o, fnd, z), b = slzh(data, off);
+      const [c, mt, sc, su, fn, no, ea, off] = zh(data, o, fnd, z), b = slzh(data, off);
       o = no;
       const cbl: FlateCallback = (e, d) => {
         if (e) {
@@ -3832,6 +3856,7 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
         name: fn,
         compression: c,
         mtime: mt,
+        attrs: ea,
         size: sc,
         originalSize: su,
       })) {
@@ -3882,13 +3907,14 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   const fltr = opts && opts.filter;
   const fnd = opts && opts.filenameDecoder;
   for (let i = 0; i < c; ++i) {
-    const [c, mt, sc, su, fn, no, off] = zh(data, o, fnd, z), b = slzh(data, off);
+    const [c, mt, sc, su, fn, no, ea, off] = zh(data, o, fnd, z), b = slzh(data, off);
     o = no;
     if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
     if (!fltr || fltr({
       name: fn,
       compression: c,
       mtime: mt,
+      attrs: ea,
       size: sc,
       originalSize: su,
     })) {
