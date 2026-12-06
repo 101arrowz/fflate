@@ -3299,6 +3299,7 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
     const compression = p.level == 0 ? 0 : 8;
     const cbl = (e: FlateError, d: Uint8Array) => {
       if (e) {
+        i = slft; // break early
         tAll();
         cbd(e, null);
       } else {
@@ -3759,9 +3760,10 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
     mt(() => { cb(a, b); });
   }
   mt(() => { cbd = cb; });
-  let e = data.length - 22;
+  const l = data.length;
+  let e = l - 22;
   for (; b4(data, e) != 0x6054B50; --e) {
-    if (!e || data.length - e > 65558) {
+    if (!e || l - e > 65558) {
       cbd(err(13, 0, 1), null);
       return tAll;
     }
@@ -3782,9 +3784,10 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
     const fltr = opts && (opts as AsyncUnzipOptions).filter;
     for (let i = 0; i < c; ++i) {
       const [c, mt, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
-      o = no
+      o = no;
       const cbl: FlateCallback = (e, d) => {
         if (e) {
+          i = c; // break early
           tAll();
           cbd(e, null);
         } else {
@@ -3792,7 +3795,9 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
           if (!--lft) cbd(null, files);
         }
       }
-      if (!fltr || fltr({
+      if (o > l || b + sc > l || c == 8 && su > sc * 1032) {
+        cbl(err(13, 0, 1), null);
+      } else if (!fltr || fltr({
         name: fn,
         compression: c,
         mtime: mt,
@@ -3827,9 +3832,10 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
  */
 export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   const files: Unzipped = Object.create(null);
-  let e = data.length - 22;
+  const l = data.length;
+  let e = l - 22;
   for (; b4(data, e) != 0x6054B50; --e) {
-    if (!e || data.length - e > 65558) err(13);
+    if (!e || l - e > 65558) err(13);
   };
   let c = b2(data, e + 8);
   if (!c) return files;
@@ -3847,6 +3853,7 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   for (let i = 0; i < c; ++i) {
     const [c, mt, sc, su, fn, no, off] = zh(data, o, z), b = slzh(data, off);
     o = no;
+    if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
     if (!fltr || fltr({
       name: fn,
       compression: c,
