@@ -1899,7 +1899,7 @@ export class AsyncGunzip {
 }
 
 /**
- * Asynchronously expands GZIP data
+ * Asynchronously expands single-member GZIP data
  * @param data The data to decompress
  * @param opts The decompression options
  * @param cb The function to be called upon decompression completion
@@ -1907,7 +1907,7 @@ export class AsyncGunzip {
  */
 export function gunzip(data: Uint8Array, opts: AsyncGunzipOptions, cb: FlateCallback): AsyncTerminable;
 /**
- * Asynchronously expands GZIP data
+ * Asynchronously expands single-member GZIP data
  * @param data The data to decompress
  * @param cb The function to be called upon decompression completion
  * @returns A function that can be used to immediately terminate the decompression
@@ -1924,22 +1924,22 @@ export function gunzip(data: Uint8Array, opts: AsyncGunzipOptions | FlateCallbac
 }
 
 /**
- * Expands GZIP data
+ * Expands single-member GZIP data
  * @param data The data to decompress
  * @returns The decompressed version of the data
  */
 export function gunzipSync(data: Uint8Array): Uint8Array<ArrayBuffer>;
 /**
- * Expands GZIP data
+ * Expands single-member GZIP data
  * @param data The data to decompress
  * @param opts The decompression options
  * @returns The decompressed version of the data
  */
 export function gunzipSync<TArrayBuffer extends ArrayBufferLike = ArrayBuffer>(data: Uint8Array, opts?: GunzipOptions<TArrayBuffer>): Uint8Array<TArrayBuffer>;
 export function gunzipSync(data: Uint8Array, opts?: GunzipOptions) {
-  const st = gzs(data);
-  if (st + 8 > data.length) err(6, 'invalid gzip data');
-  return inflt(data.subarray(st, -8), { i: 2 }, opts && opts.out || new u8(gzl(data)), opts && opts.dictionary);
+  const st = gzs(data), sc = data.length - st - 8, su = gzl(data);
+  if (sc < 0 || su > sc * 1032) err(6, 'invalid gzip data');
+  return inflt(data.subarray(st, -8), { i: 2 }, opts && opts.out || new u8(su), opts && opts.dictionary);
 }
 
 /**
@@ -2282,7 +2282,7 @@ export class Decompress {
   }
 
   // init substream
-  // overriden by AsyncDecompress
+  // overridden by AsyncDecompress
   private i() {
     this.s.ondata = (dat, final) => {
       this.ondata(dat, final);
@@ -2703,7 +2703,7 @@ export function strToU8(str: string, latin1?: boolean) {
     if (c < 128 || latin1) w(c);
     else if (c < 2048) w(192 | (c >> 6)), w(128 | (c & 63));
     else if (c > 55295 && c < 57344)
-      c = 65536 + (c & 1023 << 10) | (str.charCodeAt(++i) & 1023),
+      c = 65536 + ((c & 1023) << 10) | (str.charCodeAt(++i) & 1023),
       w(240 | (c >> 18)), w(128 | ((c >> 12) & 63)), w(128 | ((c >> 6) & 63)), w(128 | (c & 63));
     else w(224 | (c >> 12)), w(128 | ((c >> 6) & 63)), w(128 | (c & 63));
   }
