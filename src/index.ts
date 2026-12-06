@@ -186,7 +186,7 @@ export const FlateErrorCode = {
   InvalidHeader: 6,
   NoCallback: 7,
   InvalidUTF8: 8,
-  ExtraFieldTooLong: 9,
+  InvalidExtraField: 9,
   InvalidDate: 10,
   FilenameTooLong: 11,
   StreamFinishing: 12,
@@ -206,7 +206,7 @@ const ec = [
   , // determined by compression function
   'no callback',
   'invalid UTF-8 data',
-  'extra field too long',
+  'invalid extra field',
   'date not in range 1980-2099',
   'filename too long',
   'stream finishing',
@@ -1175,9 +1175,14 @@ const b4 = (d: Uint8Array, b: number) => (d[b] | (d[b + 1] << 8) | (d[b + 2] << 
 // read 8 bytes
 const b8 = (d: Uint8Array, b: number) => b4(d, b) + (b4(d, b + 4) * 4294967296);
 
-// write bytes
+// write up to 4 bytes
 const wbytes = (d: Uint8Array, b: number, v: number) => {
   for (; v; ++b) d[b] = v, v >>>= 8;
+}
+
+// write up to 8 bytes; precision lost after 53 bits
+const wbytes8 = (d: Uint8Array, b: number, v: number) => {
+  for (; v; ++b) v -= d[b] = v % 256, v /= 256;
 }
 
 // gzip header
@@ -2761,17 +2766,17 @@ const dzs = (d: Uint8Array, u: number, c?: UnzipFilenameDecoder) => u ? strFromU
 const rzd = (e: number) => new Date((e >> 25) + 1980, ((e >> 21) & 15) - 1, (e >> 16) & 31, (e >> 11) & 31, (e >> 5) & 63, (e & 31) << 1);
 
 // read zip header
-const zh = (d: Uint8Array, b: number, c: UnzipFilenameDecoder | undefined, z: boolean) => {
+const zh = (d: Uint8Array, b: number, c: UnzipFilenameDecoder | undefined) => {
   const fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = dzs(d.subarray(b + 46, b + 46 + fnl), b2(d, b + 8) & 2048, c), es = b + 46 + fnl;
-  const [sc, su, off] = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42));
+  const [sc, su, off] = z64hs(d, es, efl, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42));
   return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), b4(d, b + 38), off] as const;
 }
 
 // read zip64 header sizes
-const z64hs = (d: Uint8Array, b: number, l: number, z: boolean | number, sc: number, su: number, off: number) => {
+const z64hs = (d: Uint8Array, b: number, l: number, sc: number, su: number, off: number) => {
   const nsc = sc == 4294967295, nsu = su == 4294967295, noff = off == 4294967295, e = b + l;
   const nf = (nsc as unknown as number) + (nsu as unknown as number) + (noff as unknown as number);
-  if (z && nf) {
+  if (nf) {
     for (; b + 4 < e; b += 4 + b2(d, b + 2)) {
       if (b2(d, b) == 1) {
         return [
@@ -2782,8 +2787,6 @@ const z64hs = (d: Uint8Array, b: number, l: number, z: boolean | number, sc: num
         ] as const;
       }
     }
-    // z == 2 for unknown whether or not zip64
-    if (z as unknown as number < 2) err(13);
   }
   return [sc, su, off, 0] as const;
 }
@@ -2804,46 +2807,78 @@ const exfl = (ex?: ZHF['extra']) => {
   return le;
 }
 
+// zip64 extra size
+const z64es = (su: number, sc: number, lh: number) => Math.max(su, sc, lh) > 4294967295 ? lh < 0 ? 20 : 28 : 0;
+
 // write zip header
-const wzh = (d: Uint8Array, b: number, f: ZHF, fn: Uint8Array, u: boolean, c: number, ce?: number, co?: Uint8Array) => {
-  const fl = fn.length, ex = f.extra, col = co && co.length;
-  let exl = exfl(ex);
-  wbytes(d, b, ce != null ? 0x2014B50 : 0x4034B50), b += 4;
-  if (ce != null) d[b++] = 20, d[b++] = f.os;
+const wzh = (d: Uint8Array, b: number, f: ZHF, fn: Uint8Array, u: boolean, c: number, ce: number, co?: Uint8Array) => {
+  const fl = fn.length, col = co && co.length;
+  let ex = f.extra, su = f.size;
+  if (ex && ex[1]) err(9);
+  wbytes(d, b, ce >= 0 ? 0x2014B50 : 0x4034B50), b += 4;
+  if (ce >= 0) d[b++] = 20, d[b++] = f.os;
   d[b] = 20, b += 2; // spec compliance? what's that?
   d[b++] = (f.flag << 1) | (c < 0 && 8), d[b++] = u && 8;
   d[b++] = f.compression, d[b++] = f.compression >> 8;
   const dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
   if (y < 0 || y > 119) err(10);
   wbytes(d, b, (y << 25) | ((dt.getMonth() + 1) << 21) | (dt.getDate() << 16) | (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1)), b += 4;
-  if (c != -1) {
+  if (c >= 0) {
+    const z64s = z64es(su, c, ce);
+    if (z64s) {
+      // could technically write only overflowing fields but not necessary
+      const z64e = new u8(z64s - 4);
+      ex = mrg(ex || {}, { 1: z64e });
+      wbytes8(z64e, 0, su);
+      wbytes8(z64e, 8, c);
+      if (ce >= 0) {
+        wbytes8(z64e, 16, ce);
+        ce = 4294967295;
+      }
+      su = c = 4294967295;
+    }
     wbytes(d, b, f.crc);
-    wbytes(d, b + 4, c < 0 ? -c - 2 : c);
-    wbytes(d, b + 8, f.size);
+    wbytes(d, b + 4, c);
+    wbytes(d, b + 8, su);
   }
   wbytes(d, b + 12, fl);
-  wbytes(d, b + 14, exl), b += 16;
-  if (ce != null) {
+  wbytes(d, b + 14, exfl(ex)), b += 16;
+  if (ce >= 0) {
     wbytes(d, b, col);
     wbytes(d, b + 6, f.attrs);
     wbytes(d, b + 10, ce), b += 14;
   }
   d.set(fn, b);
   b += fl;
-  if (exl) {
-    for (const k in ex) {
-      const exf = ex[k], l = exf.length;
-      wbytes(d, b, +k);
-      wbytes(d, b + 2, l);
-      d.set(exf, b + 4), b += 4 + l;
-    }
+  for (const k in ex) {
+    const exf = ex[k], l = exf.length;
+    wbytes(d, b, +k);
+    wbytes(d, b + 2, l);
+    d.set(exf, b + 4), b += 4 + l;
   }
   if (col) d.set(co, b), b += col;
   return b;
 }
 
+// zip footer length
+const zfl = (c: number, e: number) => (c > 65535 || e > 4294967295) ? 98 : 22;
+
 // write zip footer (end of central directory)
-const wzf = (o: Uint8Array, b: number, c: number, d: number, e: number) => {
+const wzf = (o: Uint8Array, b: number, p: number, c: number, d: number, e: number) => {
+  if (c > 65535 || e > 4294967295) {
+    wbytes(o, b, 0x6064B50);
+    o[b + 4] = 44;
+    o[b + 12] = o[b + 14] = 45;
+    // skip disk
+    wbytes8(o, b + 24, c);
+    wbytes8(o, b + 32, c);
+    wbytes8(o, b + 40, d);
+    wbytes8(o, b + 48, e);
+    wbytes(o, b + 56, 0x7064B50); // skip disk
+    wbytes8(o, b + 64, b + p);
+    o[b + 72] = 1;
+    c = 65535, d = e = 4294967295, b += 76;
+  }
   wbytes(o, b, 0x6054B50); // skip disk
   wbytes(o, b + 8, c);
   wbytes(o, b + 10, c);
@@ -2922,7 +2957,7 @@ export interface ZipInputFile extends ZipAttributes {
   terminate?: AsyncTerminable;
 }
 
-type AsyncZipDat = ZHF & {
+type ZipDat = ZHF & {
   // compressed data
   c: Uint8Array;
   // filename
@@ -2931,12 +2966,9 @@ type AsyncZipDat = ZHF & {
   m?: Uint8Array;
   // unicode
   u: boolean;
-};
-
-type ZipDat = AsyncZipDat & {
   // offset
   o: number;
-}
+};
 
 /**
  * A pass-through stream to keep data uncompressed in a ZIP archive.
@@ -3143,18 +3175,16 @@ export class Zip {
   add(file: ZipInputFile) {
     if (!this.ondata) err(5);
     // finishing or finished
-    if (this.d & 2) this.ondata(err(4 + (this.d & 1) * 8, 0, 1), null, null);
-    else {
+    try {
+      if (this.d & 2) err(4 + (this.d & 1) * 8);
       const f = strToU8(file.filename), fl = f.length;
       const com = file.comment, o = com && strToU8(com), ol = o ? o.length : 0;
       const u = fl != file.filename.length || (o && (com.length != ol));
       const hl = fl + exfl(file.extra) + 30;
-      if (Math.max(fl, ol) > 65535) {
-        this.ondata(err(15 - ((fl > 65535) as unknown as number << 2), 0, 1), null, null);
-        return;
-      }
+      if (fl > 65535) err(11);
+      if (ol > 65535) err(15);
       const header = new u8(hl);
-      wzh(header, 0, file, f, u, -1);
+      wzh(header, 0, file, f, u, -1, -1);
       let chks: Uint8Array<ArrayBuffer>[] = [header];
       const pAll = () => {
         for (const chk of chks) this.ondata(null, chk, false);
@@ -3174,7 +3204,7 @@ export class Zip {
           pAll();
           if (tr) {
             const nxt = this.u[ind + 1];
-            if (nxt) nxt.r();
+            if (nxt) mt(nxt.r);
             else this.d = 1;
           }
           tr = 1;
@@ -3189,19 +3219,22 @@ export class Zip {
           cl += dat.length;
           chks.push(dat);
           if (final) {
-            const dd = new u8(16);
+            const z64 = Math.max(cl, file.size) > 4294967295;
+            const dd = new u8(z64 ? 24 : 16);
             wbytes(dd, 0, 0x8074B50)
             wbytes(dd, 4, file.crc);
-            wbytes(dd, 8, cl);
-            wbytes(dd, 12, file.size);
+            wbytes8(dd, 8, cl);
+            wbytes8(dd, z64 ? 16 : 12, file.size);
             chks.push(dd);
-            uf.c = cl, uf.b = hl + cl + 16, uf.crc = file.crc, uf.size = file.size;
+            uf.c = cl, uf.b = hl + cl + dd.length, uf.crc = file.crc, uf.size = file.size;
             if (tr) uf.r();
             tr = 1;
           } else if (tr) pAll();
         }
       }
       this.u.push(uf);
+    } catch(e) {
+      this.ondata(e, null, null);
     }
   }
 
@@ -3228,14 +3261,11 @@ export class Zip {
   }
 
   private e() {
-    let bt = 0, l = 0, tl = 0;
-    for (const f of this.u) tl += 46 + f.f.length + exfl(f.extra) + (f.o ? f.o.length : 0);
-    const out = new u8(tl + 22);
-    for (const f of this.u) {
-      wzh(out, bt, f, f.f, f.u, -f.c - 2, l, f.o);
-      bt += 46 + f.f.length + exfl(f.extra) + (f.o ? f.o.length : 0), l += f.b;
-    }
-    wzf(out, bt, this.u.length, tl, l)
+    let bt = 0, l = 0, tl = 0, p = 0;
+    for (const f of this.u) tl += 46 + f.f.length + exfl(f.extra) + z64es(f.size, f.c, p) + (f.o ? f.o.length : 0), p += f.b;
+    const out = new u8(tl + zfl(this.u.length, p));
+    for (const f of this.u) bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o), l += f.b;
+    wzf(out, bt, p, this.u.length, tl, l);
     this.ondata(null, out, true);
     this.d = 2;
   }
@@ -3277,7 +3307,7 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
   fltn(data, '', r, opts as AsyncZipOptions);
   const k = Object.keys(r);
   let lft = k.length, o = 0, tot = 0;
-  const slft = lft, files = new Array<AsyncZipDat>(lft);
+  const slft = lft, files = new Array<ZipDat>(lft);
   const term: AsyncTerminable[] = [];
   const tAll = () => {
     for (let i = 0; i < term.length; ++i) term[i]();
@@ -3287,22 +3317,17 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
   }
   mt(() => { cbd = cb; });
   const cbf = () => {
-    const out = new u8(tot + 22), oe = o, cdl = tot - o;
-    tot = 0;
+    const out = new u8(tot + zfl(slft, o)), oe = o, cdl = tot - o;
     for (let i = 0; i < slft; ++i) {
       const f = files[i];
       try {
-        const l = f.c.length;
-        wzh(out, tot, f, f.f, f.u, l);
-        const badd = 30 + f.f.length + exfl(f.extra);
-        const loc = tot + badd;
-        out.set(f.c, loc);
-        wzh(out, o, f, f.f, f.u, l, tot, f.m), o += 16 + badd + (f.m ? f.m.length : 0), tot = loc + l;
+        out.set(f.c, wzh(out, f.o, f, f.f, f.u, f.c.length, -1));
+        o = wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m);
       } catch(e) {
         return cbd(e, null);
       }
     }
-    wzf(out, o, files.length, cdl, oe);
+    wzf(out, o, 0, files.length, cdl, oe);
     cbd(null, out);
   }
   if (!lft) cbf();
@@ -3314,7 +3339,7 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
     c.p(file);
     const f = strToU8(fn), s = f.length;
     const com = p.comment, m = com && strToU8(com), ms = m ? m.length : 0;
-    const exl = exfl(p.extra);
+    let exl: number;
     const compression = p.level == 0 ? 0 : 8;
     const cbl = (e: FlateError, d: Uint8Array) => {
       if (e) {
@@ -3330,22 +3355,31 @@ export function zip(data: AsyncZippable, opts: AsyncZipOptions | FlateCallback, 
           f,
           m,
           u: s != fn.length || (m && (com.length != ms)),
+          o,
           compression
         });
-        o += 30 + s + exl + l;
-        tot += 76 + 2 * (s + exl) + ms + l;
+        const linc = 30 + s + exl + z64es(size, l, -1) + l;
+        tot += linc + 46 + s + exl + z64es(size, l, o) + ms;
+        o += linc;
         if (!--lft) cbf();
       }
     }
-    if (Math.max(s, ms) > 65535) cbl(err(15 - ((s > 65535) as unknown as number << 2), 0, 1), null);
-    else if (!compression) cbl(null, file);
-    else if (size < 160000) {
-      try {
-        cbl(null, deflateSync(file, p));
-      } catch(e) {
-        cbl(e, null);
-      }
-    } else term.push(deflate(file, p, cbl));
+    try {
+      exl = exfl(p.extra);
+      if (s > 65535) err(11);
+      if (ms > 65535) err(15);
+      if (!compression) cbl(null, file);
+      else if (size < 160000) mt(() => {
+        try {
+          cbl(null, deflateSync(file, p));
+        } catch(e) {
+          cbl(e, null);
+        }
+      });
+      else term.push(deflate(file, p, cbl));
+    } catch(e) {
+      cbl(e, null);
+    }
   }
   return tAll;
 }
@@ -3385,18 +3419,17 @@ export function zipSync(data: Zippable, opts?: ZipOptions) {
       o,
       compression
     }));
-    o += 30 + s + exl + l;
-    tot += 76 + 2 * (s + exl) + ms + l;
+    const linc = 30 + s + exl + z64es(file.length, l, -1) + l;
+    tot += linc + 46 + s + exl + z64es(file.length, l, o) + ms;
+    o += linc;
   }
-  const out = new u8(tot + 22), oe = o, cdl = tot - o;
+  const out = new u8(tot + zfl(files.length, o)), oe = o, cdl = tot - o;
   for (let i = 0; i < files.length; ++i) {
     const f = files[i];
-    wzh(out, f.o, f, f.f, f.u, f.c.length);
-    const badd = 30 + f.f.length + exfl(f.extra);
-    out.set(f.c, f.o + badd);
-    wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m), o += 16 + badd + (f.m ? f.m.length : 0);
+    out.set(f.c, wzh(out, f.o, f, f.f, f.u, f.c.length, -1));
+    o = wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m);
   }
-  wzf(out, o, files.length, cdl, oe);
+  wzf(out, o, 0, files.length, cdl, oe);
   return out;
 }
 
@@ -3648,6 +3681,10 @@ export class AsyncUnzipInflate implements UnzipDecoder {
  * particularly if they contain nested ZIPs, because streaming unzip relies on
  * scanning the compressed archive for magic numbers denoting the end of each
  * archived file in this case.
+ * 
+ * The streaming unzip API does not require or validate ZIP footers, and thus
+ * can be used to process corrupted/truncated ZIP files. However, this also
+ * means it may not report any error on some corrupted archives.
  */
 export class Unzip {
   private d: UnzipDecoder;
@@ -3662,7 +3699,7 @@ export class Unzip {
    */
   constructor(cb?: UnzipFileHandler) {
     this.onfile = cb;
-    this.k = [];
+    this.k = [[]];
     this.o = {
       0: UnzipPassThrough
     };
@@ -3706,9 +3743,9 @@ export class Unzip {
             this.k[1] = this.k[0]
             this.k[0] = chks;
             f = 2;
-            const mt = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
+            const mtm = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
             const fn = dzs(buf.subarray(i + 30, i += 30 + fnl), u, this.filenameDecoder);
-            let [sc, su,, z64] = z64hs(buf, i, es, 2, lsc, lsu, 0);
+            let [sc, su,, z64] = z64hs(buf, i, es, lsc, lsu, 0);
             if (dd) sc = -1 - z64;
             i += es;
             this.c = sc;
@@ -3716,7 +3753,7 @@ export class Unzip {
             const file = {
               name: fn,
               compression: cmp,
-              mtime: mt,
+              mtime: mtm,
               start: () => {
                 if (!file.ondata) err(5);
                 if (!sc) file.ondata(null, et, true);
@@ -3826,20 +3863,17 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
   if (lft) {
     let c = lft;
     let o = b4(data, e + 16);
-    let z = b4(data, e - 20) == 0x7064B50;
-    if (z) {
-      let ze = b4(data, e - 12);
-      z = b4(data, ze) == 0x6064B50;
-      if (z) {
+    if (b4(data, e - 20) == 0x7064B50) {
+      let ze = b8(data, e - 12);
+      if (b4(data, ze) == 0x6064B50) {
         c = lft = b4(data, ze + 32);
-        o = b4(data, ze + 48);
+        o = b8(data, ze + 48);
       }
     }
     const fltr = opts && (opts as AsyncUnzipOptions).filter;
     const fnd = opts && (opts as AsyncUnzipOptions).filenameDecoder;
     for (let i = 0; i < c; ++i) {
-      const [c, mt, sc, su, fn, no, ea, off] = zh(data, o, fnd, z), b = slzh(data, off);
-      o = no;
+      let fn: string;
       const cbl: FlateCallback = (e, d) => {
         if (e) {
           i = c; // break early
@@ -3850,29 +3884,36 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
           if (!--lft) cbd(null, files);
         }
       }
-      if (o > l || b + sc > l || c == 8 && su > sc * 1032) {
-        cbl(err(13, 0, 1), null);
-      } else if (!fltr || fltr({
-        name: fn,
-        compression: c,
-        mtime: mt,
-        attrs: ea,
-        size: sc,
-        originalSize: su,
-      })) {
-        if (!c) cbl(null, slc(data, b, b + sc))
-        else if (c == 8) {
-          // Synchronously decompress under 512KB, or barely-compressed data
-          if (su < 524288 || sc > 0.8 * su) {
-            try {
-              cbl(null, inflateSync(data.subarray(b, b + sc), { out: new u8(su) }));
-            } catch(e) {
-              cbl(e, null);
-            }
-          }
-          else term.push(inflate(slc(data, b, b + sc), { size: su, consume: true }, cbl));
-        } else cbl(err(14, 'unknown compression type ' + c, 1), null);
-      } else cbl(null, null);
+
+      try {
+        const [c, mtm, sc, su, tfn, no, ea, off] = zh(data, o, fnd), b = slzh(data, off);
+        fn = tfn;
+        o = no;
+        if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
+        if (!fltr || fltr({
+          name: fn,
+          compression: c,
+          mtime: mtm,
+          attrs: ea,
+          size: sc,
+          originalSize: su,
+        })) {
+          if (!c) cbl(null, slc(data, b, b + sc))
+          else if (c == 8) {
+            // Synchronously decompress under 512KB, or barely-compressed data
+            if (su < 524288 || sc > 0.8 * su) mt(() => {
+              try {
+                cbl(null, inflateSync(data.subarray(b, b + sc), { out: new u8(su) }));
+              } catch(e) {
+                cbl(e, null);
+              }
+            })
+            else term.push(inflate(slc(data, b, b + sc), { size: su, consume: true }, cbl));
+          } else err(14, 'unknown compression type ' + c);
+        } else cbl(null, null);
+      } catch(e) {
+        cbl(e, null);
+      }
     }
   } else cbd(null, files);
   return tAll;
@@ -3895,25 +3936,23 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   let c = b2(data, e + 8);
   if (!c) return files;
   let o = b4(data, e + 16);
-  let z = b4(data, e - 20) == 0x7064B50;
-  if (z) {
-    let ze = b4(data, e - 12);
-    z = b4(data, ze) == 0x6064B50;
-    if (z) {
+  if (b4(data, e - 20) == 0x7064B50) {
+    let ze = b8(data, e - 12);
+    if (b4(data, ze) == 0x6064B50) {
       c = b4(data, ze + 32);
-      o = b4(data, ze + 48);
+      o = b8(data, ze + 48);
     }
   }
   const fltr = opts && opts.filter;
   const fnd = opts && opts.filenameDecoder;
   for (let i = 0; i < c; ++i) {
-    const [c, mt, sc, su, fn, no, ea, off] = zh(data, o, fnd, z), b = slzh(data, off);
+    const [c, mtm, sc, su, fn, no, ea, off] = zh(data, o, fnd), b = slzh(data, off);
     o = no;
     if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
     if (!fltr || fltr({
       name: fn,
       compression: c,
-      mtime: mt,
+      mtime: mtm,
       attrs: ea,
       size: sc,
       originalSize: su,
