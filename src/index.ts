@@ -275,7 +275,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
         // ensure size
         if (resize) cbuf(bt + l);
         // Copy over uncompressed data
-        buf.set(dat.subarray(s, t), bt);
+        buf.set(dat.subarray(s, Math.min(t, s + buf.length - bt)), bt);
         // Get new bitpos, update byte count
         st.b = bt += l, st.p = pos = t * 8, st.f = final;
         continue;
@@ -383,7 +383,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
     }
     st.l = lm, st.p = lpos, st.b = bt, st.f = final;
     if (lm) final = 1, st.m = lbt, st.d = dm, st.n = dbt;
-  } while (!final)
+  } while (!final && (resize || bt < buf.length));
   // don't reallocate for streams or user buffers
   return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
 }
@@ -1818,28 +1818,31 @@ export class Gunzip {
    * @param final Whether this is the last chunk
    */
   push(chunk: Uint8Array, final?: boolean) {
-    (Inflate.prototype as unknown as { e: typeof Inflate.prototype['e'] }).e.call(this, chunk);
-    this.r += chunk.length;
-    if (this.v) {
-      const p = this.p.subarray(this.v - 1);
-      const s = p.length > 3 ? gzs(p) : 4;
-      if (s > p.length) {
-        if (!final) return;
-      } else if (this.v > 1 && this.onmember) {
-        this.onmember(this.r - p.length);
+    for (;;) {
+      (Inflate.prototype as unknown as { e: typeof Inflate.prototype['e'] }).e.call(this, chunk);
+      this.r += chunk.length;
+      if (this.v) {
+        const p = this.p.subarray(this.v - 1);
+        const s = p.length > 3 ? gzs(p) : 4;
+        if (s > p.length) {
+          if (!final) return;
+        } else if (this.v > 1 && this.onmember) {
+          this.onmember(this.r - p.length);
+        }
+        this.p = p.subarray(s), this.v = 0;
       }
-      this.p = p.subarray(s), this.v = 0;
-    }
-    // necessary to prevent TS from using the closure value
-    // This allows for workerization to function correctly
-    (Inflate.prototype as unknown as { c: typeof Inflate.prototype['c'] }).c.call(this, 0);
-    // process concatenated GZIP
-    if (this.s.f && !this.s.l) {
+      // necessary to prevent TS from using the closure value
+      // This allows for workerization to function correctly
+      (Inflate.prototype as unknown as { c: typeof Inflate.prototype['c'] }).c.call(this, 0);
+      if (!this.s.f || this.s.l) break;
+      // process concatenated GZIP
       this.v = shft(this.s.p) + 9;
       this.s = { i: 0 };
       this.o = new u8(0);
-      this.push(new u8(0), final);
-    } else if (final) {
+      chunk = new u8(0);
+    }
+
+    if (final) {
       (Inflate.prototype as unknown as { c: typeof Inflate.prototype['c'] }).c.call(this, final);
     }
   }
@@ -2311,7 +2314,7 @@ export class Decompress {
         n.set(this.p), n.set(chunk, this.p.length);
         this.p = n;
       } else this.p = chunk;
-      if (this.p.length > 2) {
+      if (this.p.length > 2 || final) {
         this.s = (this.p[0] == 31 && this.p[1] == 139 && this.p[2] == 8)
           ? new this.G(this.o)
           : ((this.p[0] & 15) != 8 || (this.p[0] >> 4) > 7 || ((this.p[0] << 8 | this.p[1]) % 31))
@@ -2808,10 +2811,10 @@ const exfl = (ex?: ZHF['extra']) => {
   if (ex) {
     for (const k in ex) {
       const l = ex[k].length;
-      if (l > 65535) err(9);
       le += l + 4;
     }
   }
+  if (le > 65535) err(9);
   return le;
 }
 
@@ -3711,6 +3714,7 @@ export class Unzip {
     this.o = {
       0: UnzipPassThrough
     };
+    this.c = 0;
     this.p = et;
   }
   
@@ -3722,85 +3726,90 @@ export class Unzip {
   push(chunk: Uint8Array, final?: boolean): void {
     if (!this.onfile) err(5);
     if (!this.p) err(4);
-    if (this.c > 0) {
-      const len = Math.min(this.c, chunk.length);
-      const toAdd = chunk.subarray(0, len);
-      this.c -= len;
-      if (this.d) this.d.push(toAdd, !this.c);
-      else this.k[0].push(toAdd);
-      chunk = chunk.subarray(len);
-      if (chunk.length) return this.push(chunk, final);
-    } else {
-      let f = 0, i = 0, is: number, buf: Uint8Array;
-      if (!this.p.length) buf = chunk;
-      else if (!chunk.length) buf = this.p;
-      else {
-        buf = new u8(this.p.length + chunk.length)
-        buf.set(this.p), buf.set(chunk, this.p.length);
-      }
-      const l = buf.length, oc = this.c, add = oc && this.d;
-      for (; i < l - 4; ++i) {
-        const sig = b4(buf, i);
-        if (sig == 0x4034B50) {
-          f = 1, is = i;
-          this.d = null;
-          this.c = 0;
-          const bf = b2(buf, i + 6), cmp = b2(buf, i + 8), u = bf & 2048, dd = bf & 8, fnl = b2(buf, i + 26), es = b2(buf, i + 28);
-          if (l > i + 30 + fnl + es) {
-            const chks: Uint8Array[] = [];
-            this.k[1] = this.k[0]
-            this.k[0] = chks;
-            f = 2;
-            const mtm = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
-            const fn = dzs(buf.subarray(i + 30, i += 30 + fnl), u, this.filenameDecoder);
-            let [sc, su,, z64] = z64hs(buf, i, es, lsc, lsu, 0);
-            if (dd) sc = -1 - z64;
-            i += es;
-            this.c = sc;
-            let d: UnzipDecoder;
-            const file = {
-              name: fn,
-              compression: cmp,
-              mtime: mtm,
-              start: () => {
-                if (!file.ondata) err(5);
-                if (!sc) file.ondata(null, et, true);
-                else {
-                  const ctr = this.o[cmp];
-                  if (!ctr) file.ondata(err(14, 'unknown compression type ' + cmp, 1), null, null);
-                  d = sc < 0 ? new ctr(fn) : new ctr(fn, sc, su);
-                  d.ondata = (err, dat, final) => { file.ondata(err, dat, final); }
-                  for (const dat of chks) d.push(dat, false);
-                  if (this.k[0] == chks && this.c) this.d = d;
-                  else d.push(et, true);
+    for (;;) {
+      if (this.c > 0) {
+        const len = Math.min(this.c, chunk.length);
+        const toAdd = chunk.subarray(0, len);
+        this.c -= len;
+        if (this.d) this.d.push(toAdd, !this.c);
+        else this.k[0].push(toAdd);
+        chunk = chunk.subarray(len);
+        if (!chunk.length) break;
+      } else {
+        let f = 0, i = 0, is: number, buf: Uint8Array;
+        if (!this.p.length) buf = chunk;
+        else if (!chunk.length) buf = this.p;
+        else {
+          buf = new u8(this.p.length + chunk.length)
+          buf.set(this.p), buf.set(chunk, this.p.length);
+        }
+        const l = buf.length, oc = this.c, add = oc && this.d;
+        for (; i < l - 4; ++i) {
+          const sig = b4(buf, i);
+          if (sig == 0x4034B50) {
+            f = 1, is = i;
+            this.d = null;
+            this.c = 0;
+            const bf = b2(buf, i + 6), cmp = b2(buf, i + 8), u = bf & 2048, dd = bf & 8, fnl = b2(buf, i + 26), es = b2(buf, i + 28);
+            if (l > i + 30 + fnl + es) {
+              const chks: Uint8Array[] = [];
+              this.k[1] = this.k[0]
+              this.k[0] = chks;
+              f = 2;
+              const mtm = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
+              const fn = dzs(buf.subarray(i + 30, i += 30 + fnl), u, this.filenameDecoder);
+              let [sc, su,, z64] = z64hs(buf, i, es, lsc, lsu, 0);
+              if (dd) sc = -1 - z64;
+              i += es;
+              this.c = sc;
+              let d: UnzipDecoder;
+              const file = {
+                name: fn,
+                compression: cmp,
+                mtime: mtm,
+                start: () => {
+                  if (!file.ondata) err(5);
+                  if (!sc) file.ondata(null, et, true);
+                  else {
+                    const ctr = this.o[cmp];
+                    if (!ctr) file.ondata(err(14, 'unknown compression type ' + cmp, 1), null, null);
+                    d = sc < 0 ? new ctr(fn) : new ctr(fn, sc, su);
+                    d.ondata = (err, dat, final) => { file.ondata(err, dat, final); }
+                    for (const dat of chks) d.push(dat, false);
+                    if (this.k[0] == chks && this.c) this.d = d;
+                    else d.push(et, true);
+                  }
+                },
+                terminate: () => {
+                  if (d && d.terminate) d.terminate();
                 }
-              },
-              terminate: () => {
-                if (d && d.terminate) d.terminate();
-              }
-            } as UnzipFile;
-            if (sc >= 0) file.size = sc, file.originalSize = su;
-            this.onfile(file);
-          }
-          break;
-        } else if (oc) {
-          if (sig == 0x8074B50) {
-            is = i += 12 + (oc == -2 && 8), f = 3, this.c = 0;
+              } as UnzipFile;
+              if (sc >= 0) file.size = sc, file.originalSize = su;
+              this.onfile(file);
+            }
             break;
-          } else if (sig == 0x2014B50) {
-            is = i -= 4, f = 3, this.c = 0;
-            break;
+          } else if (oc) {
+            if (sig == 0x8074B50) {
+              is = i += 12 + (oc == -2 && 8), f = 3, this.c = 0;
+              break;
+            } else if (sig == 0x2014B50) {
+              is = i, f = 3, this.c = 0;
+              break;
+            }
           }
         }
+        this.p = et;
+        if (oc < 0) {
+          const dat = f ? buf.subarray(0, is - 12 - (oc == -2 && 8) - (b4(buf, is - 16) == 0x8074B50 && 4)) : buf.subarray(0, i);
+          if (add) add.push(dat, !!f);
+          else this.k[+(f == 2)].push(dat);
+        }
+        chunk = buf.subarray(i);
+        if (f < 2) {
+          this.p = chunk;
+          break;
+        }
       }
-      this.p = et;
-      if (oc < 0) {
-        const dat = f ? buf.subarray(0, is - 12 - (oc == -2 && 8) - (b4(buf, is - 16) == 0x8074B50 && 4)) : buf.subarray(0, i);
-        if (add) add.push(dat, !!f);
-        else this.k[+(f == 2)].push(dat);
-      }
-      if (f & 2) return this.push(buf.subarray(i), final);
-      this.p = buf.subarray(i);
     }
     if (final) {
       if (this.c) err(13);
@@ -3862,29 +3871,29 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
   const l = data.length;
   let e = l - 22;
   for (; b4(data, e) != 0x6054B50; --e) {
-    if (!e || l - e > 65558) {
+    if (e < 0 || l - e > 65558) {
       cbd(err(13, 0, 1), null);
       return tAll;
     }
   };
   let lft = b2(data, e + 8);
-  if (lft) {
-    let c = lft;
-    let o = b4(data, e + 16);
-    if (b4(data, e - 20) == 0x7064B50) {
-      let ze = b8(data, e - 12);
-      if (b4(data, ze) == 0x6064B50) {
-        c = lft = b4(data, ze + 32);
-        o = b8(data, ze + 48);
-      }
+  let o = b4(data, e + 16);
+  if (b4(data, e - 20) == 0x7064B50) {
+    let ze = b8(data, e - 12);
+    if (b4(data, ze) == 0x6064B50) {
+      lft = b4(data, ze + 32);
+      o = b8(data, ze + 48);
     }
+  }
+  if (lft) {
+    const slft = lft;
     const fltr = opts && (opts as AsyncUnzipOptions).filter;
     const fnd = opts && (opts as AsyncUnzipOptions).filenameDecoder;
-    for (let i = 0; i < c; ++i) {
+    for (let i = 0; i < slft; ++i) {
       let fn: string;
       const cbl: FlateCallback = (e, d) => {
         if (e) {
-          i = c; // break early
+          i = slft; // break early
           tAll();
           cbd(e, null);
         } else {
@@ -3939,10 +3948,9 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   const l = data.length;
   let e = l - 22;
   for (; b4(data, e) != 0x6054B50; --e) {
-    if (!e || l - e > 65558) err(13);
+    if (e < 0 || l - e > 65558) err(13);
   };
   let c = b2(data, e + 8);
-  if (!c) return files;
   let o = b4(data, e + 16);
   if (b4(data, e - 20) == 0x7064B50) {
     let ze = b8(data, e - 12);
@@ -3951,6 +3959,7 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
       o = b8(data, ze + 48);
     }
   }
+  if (!c) return files;
   const fltr = opts && opts.filter;
   const fnd = opts && opts.filenameDecoder;
   for (let i = 0; i < c; ++i) {
