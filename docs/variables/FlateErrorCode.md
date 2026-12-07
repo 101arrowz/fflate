@@ -10,9 +10,9 @@ Codes for errors generated within this library
 
 ## Type Declaration
 
-### ExtraFieldTooLong
+### CommentTooLong
 
-> `readonly` **ExtraFieldTooLong**: `9` = `9`
+> `readonly` **CommentTooLong**: `15` = `15`
 
 ### FilenameTooLong
 
@@ -29,6 +29,10 @@ Codes for errors generated within this library
 ### InvalidDistance
 
 > `readonly` **InvalidDistance**: `3` = `3`
+
+### InvalidExtraField
+
+> `readonly` **InvalidExtraField**: `9` = `9`
 
 ### InvalidHeader
 

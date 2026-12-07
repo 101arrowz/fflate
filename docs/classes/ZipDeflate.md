@@ -43,13 +43,14 @@ The compression options
 
 > `optional` **attrs?**: `number`
 
-The file's attributes. These are traditionally somewhat complicated
-and platform-dependent, so using them is scarcely necessary. However,
-here is a representation of what this is, bit by bit:
+The file's attributes. These typically do not need to be set, and most
+decompressors will work without them. The top 16 bits are conventionally
+Unix `st_mode`; the bottom 16 bits are Windows attributes. Here is a
+representation of what this is, bit by bit:
 
 `TTTTugtrwxrwxrwx0000000000ADVSHR`
 
-TTTT = file type (rarely useful)
+TTTT = file type (4 = directory, 8 = regular file)
 
 u = setuid, g = setgid, t = sticky
 
@@ -59,7 +60,10 @@ rwx = user permissions, rwx = group permissions, rwx = other permissions
 
 A = archive, D = directory, V = volume label, S = system file, H = hidden, R = read-only
 
-If you want to set the Unix permissions, for instance, just bit shift by 16, e.g. 0o644 << 16.
+If you want to set the Unix attributes, for instance, just bit shift by
+16, e.g. `0o100644 << 16`. For directory entries, use
+`(0o040755 << 16) | 0x10` to support both Windows and Unix.
+
 Note that attributes usually only work in conjunction with the `os` setting: you must use
 `os` = 3 (Unix) if you want to set Unix permissions
 

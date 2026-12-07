@@ -4,7 +4,7 @@
 
 # Class: UnzipInflate
 
-Streaming DEFLATE decompression for ZIP archives. Prefer AsyncZipInflate for
+Streaming DEFLATE decompression for ZIP archives. Prefer AsyncUnzipInflate for
 better performance.
 
 ## Implements

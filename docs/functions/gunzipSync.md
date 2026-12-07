@@ -8,7 +8,7 @@
 
 > **gunzipSync**(`data`: `Uint8Array`): `Uint8Array`\<`ArrayBuffer`\>
 
-Expands GZIP data
+Expands single-member GZIP data
 
 ### Parameters
 
@@ -28,7 +28,7 @@ The decompressed version of the data
 
 > **gunzipSync**\<`TArrayBuffer`\>(`data`: `Uint8Array`, `opts?`: [`GunzipOptions`](../interfaces/GunzipOptions.md)\<`TArrayBuffer`\>): `Uint8Array`\<`TArrayBuffer`\>
 
-Expands GZIP data
+Expands single-member GZIP data
 
 ### Type Parameters
 

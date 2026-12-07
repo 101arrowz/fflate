@@ -4,7 +4,19 @@
 
 # Class: Unzip
 
-A ZIP archive decompression stream that emits files as they are discovered
+A ZIP archive decompression stream that emits files as they are discovered.
+
+Note that streaming unzip is not officially supported by the PKZIP standard
+and will therefore not always work. In particular, streaming unzip is only
+guaranteed to work for ZIPs created by standard compression programs without
+streaming. ZIPs created with streaming may fail to decompress properly,
+particularly if they contain nested ZIPs, because streaming unzip relies on
+scanning the compressed archive for magic numbers denoting the end of each
+archived file in this case.
+
+The streaming unzip API does not require or validate ZIP footers, and thus
+can be used to process corrupted/truncated ZIP files. However, this also
+means it may not report any error on some corrupted archives.
 
 ## Constructors
 
@@ -27,6 +39,16 @@ The callback to call whenever a file in the ZIP archive is found
 `Unzip`
 
 ## Properties
+
+### filenameDecoder?
+
+> `optional` **filenameDecoder?**: [`UnzipFilenameDecoder`](../type-aliases/UnzipFilenameDecoder.md)
+
+A decoder for non-UTF-8 filenames found in this archive. This can usually
+be left unset; it is usually only useful to decode older archives with
+filenames outside the Latin alphabet.
+
+***
 
 ### onfile
 

@@ -8,7 +8,7 @@ Options for decompressing GZIP data asynchronously
 
 ## Extends
 
-- `AsyncOptions`.[`InflateStreamOptions`](InflateStreamOptions.md)
+- [`InflateStreamOptions`](InflateStreamOptions.md).`AsyncOptions`
 
 ## Properties
 

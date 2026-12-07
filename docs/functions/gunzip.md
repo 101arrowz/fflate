@@ -8,7 +8,7 @@
 
 > **gunzip**(`data`: `Uint8Array`, `opts`: [`AsyncGunzipOptions`](../interfaces/AsyncGunzipOptions.md), `cb`: [`FlateCallback`](../type-aliases/FlateCallback.md)): [`AsyncTerminable`](../interfaces/AsyncTerminable.md)
 
-Asynchronously expands GZIP data
+Asynchronously expands single-member GZIP data
 
 ### Parameters
 
@@ -40,7 +40,7 @@ A function that can be used to immediately terminate the decompression
 
 > **gunzip**(`data`: `Uint8Array`, `cb`: [`FlateCallback`](../type-aliases/FlateCallback.md)): [`AsyncTerminable`](../interfaces/AsyncTerminable.md)
 
-Asynchronously expands GZIP data
+Asynchronously expands single-member GZIP data
 
 ### Parameters
 

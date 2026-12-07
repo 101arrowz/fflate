@@ -76,6 +76,7 @@
 - [UnzipCallback](type-aliases/UnzipCallback.md)
 - [UnzipFileFilter](type-aliases/UnzipFileFilter.md)
 - [UnzipFileHandler](type-aliases/UnzipFileHandler.md)
+- [UnzipFilenameDecoder](type-aliases/UnzipFilenameDecoder.md)
 - [ZippableFile](type-aliases/ZippableFile.md)
 
 ## Variables

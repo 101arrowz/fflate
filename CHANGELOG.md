@@ -1,3 +1,15 @@
+## 0.8.4
+- Add Zip64 write support to streaming/non-streaming APIs (thanks to [@cyfung1031](https://github.com/cyfung1031): [#270](https://github.com/101arrowz/fflate/pull/270))
+- Expose modification time and file attributes in unzip APIs (thanks to [@NikolayMakhonin](https://github.com/NikolayMakhonin): [#285](https://github.com/101arrowz/fflate/pull/285))
+- Fix hang in `unzip`/`unzipSync`
+- Validate inputs against DEFLATE compression bound
+  - Still can have up to 1032x blowup from compressed to decompressed sizes; for stronger guarantees, limit `out` buffer size for full-block decompression APIs, or apply a filter in `unzip`/`unzipSync`
+- Improve streaming unzip API and clarify limitations
+- Fix compatibility with Windows Explorer decompression (thanks to [@belomaxorka](https://github.com/belomaxorka): [#297](https://github.com/101arrowz/fflate/pull/297))
+- Fix crash on decompression into undersized output buffer
+- Fix sync flushes in compression streams (thanks to [@kixelated](https://github.com/kixelated): [#286](https://github.com/101arrowz/fflate/pull/286))
+- Speed up streaming decompression with small input chunks (thanks to [@shbernal](https://github.com/shbernal): [#303](https://github.com/101arrowz/fflate/pull/303))
+- Small bugfixes for async APIs + UTF-8 encoding (thanks to [@maximilliangrand](https://github.com/maximilliangrand): [#292](https://github.com/101arrowz/fflate/pull/292), [@pintu544](https://github.com/pintu544): [#305](https://github.com/101arrowz/fflate/pull/305), [@Ethanlita](https://github.com/Ethanlita): [#306](https://github.com/101arrowz/fflate/pull/306), [@xtutu](https://github.com/xtutu): [#310](https://github.com/101arrowz/fflate/pull/310), [@fbirds5230](https://github.com/fbirds5230): [#319](https://github.com/101arrowz/fflate/pull/319))
 ## 0.8.3
 - Fix buffer over-read for Zip64 extra fields
 - Support sync flushes (`Z_SYNC_FLUSH` in zlib)
@@ -40,7 +52,7 @@
 - Fixed AMD module definition in UMD build
 ## 0.7.1
 - Removed requirement for `setTimeout`
-- Added support for unzip file filters (thanks to [@manucorporat](https://github.com/manucorporat): #67)
+- Added support for unzip file filters (thanks to [@manucorporat](https://github.com/manucorporat): [#67](https://github.com/101arrowz/fflate/issues/67))
 - Fixed streaming gunzip and unzlib bug causing corruption
 ## 0.7.0
 - Improved errors

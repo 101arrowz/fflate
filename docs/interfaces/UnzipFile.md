@@ -19,6 +19,14 @@ decompression stream available for this method, start() will throw.
 
 ***
 
+### mtime
+
+> **mtime**: `Date`
+
+The last modification time of the file
+
+***
+
 ### name
 
 > **name**: `string`
