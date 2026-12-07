@@ -8,8 +8,10 @@
 - Fix compatibility with Windows Explorer decompression (thanks to [@belomaxorka](https://github.com/belomaxorka): [#297](https://github.com/101arrowz/fflate/pull/297))
 - Fix crash on decompression into undersized output buffer
 - Fix sync flushes in compression streams (thanks to [@kixelated](https://github.com/kixelated): [#286](https://github.com/101arrowz/fflate/pull/286))
+- Fix invalid distance bug in compression streams (thanks to [@PeterCoherent](https://github.com/PeterCoherent): [#261](https://github.com/101arrowz/fflate/pull/261))
+- Fix bug with final stored blocks for some level-0 compression jobs (thanks to [@Aschenbath](https://github.com/Aschenbath): [#315](https://github.com/101arrowz/fflate/pull/315))
 - Speed up streaming decompression with small input chunks (thanks to [@shbernal](https://github.com/shbernal): [#303](https://github.com/101arrowz/fflate/pull/303))
-- Small bugfixes for async APIs + UTF-8 encoding (thanks to [@maximilliangrand](https://github.com/maximilliangrand): [#292](https://github.com/101arrowz/fflate/pull/292), [@pintu544](https://github.com/pintu544): [#305](https://github.com/101arrowz/fflate/pull/305), [@Ethanlita](https://github.com/Ethanlita): [#306](https://github.com/101arrowz/fflate/pull/306), [@xtutu](https://github.com/xtutu): [#310](https://github.com/101arrowz/fflate/pull/310), [@fbirds5230](https://github.com/fbirds5230): [#319](https://github.com/101arrowz/fflate/pull/319))
+- Many other bugfixes (thanks to [@maximilliangrand](https://github.com/maximilliangrand): [#292](https://github.com/101arrowz/fflate/pull/292), [@pintu544](https://github.com/pintu544): [#305](https://github.com/101arrowz/fflate/pull/305), [@Ethanlita](https://github.com/Ethanlita): [#306](https://github.com/101arrowz/fflate/pull/306), [@xtutu](https://github.com/xtutu): [#310](https://github.com/101arrowz/fflate/pull/310), [@fbirds5230](https://github.com/fbirds5230): [#319](https://github.com/101arrowz/fflate/pull/319), [@zenidith](https://github.com/zenidith): [#322](https://github.com/101arrowz/fflate/pull/322))
 ## 0.8.3
 - Fix buffer over-read for Zip64 extra fields
 - Support sync flushes (`Z_SYNC_FLUSH` in zlib)
