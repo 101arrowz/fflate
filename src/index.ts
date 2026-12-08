@@ -335,18 +335,32 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
     // Maximum chunk size (practically, theoretically infinite) is 2^17
     if (resize) cbuf(bt + 131072);
     const lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
-    let lpos = pos;
+    // Literals are written without a size check, so more than 2^17 of them in
+    // a row run past the end of the buffer, where the writes are dropped. bt
+    // still counts them, so that shows up as bt > buf.length at the next
+    // back-reference or at the end of the block. Then the buffer grows and
+    // the literals are decoded again from cpos, the position after the last
+    // back-reference (or the start of the block), where the output was cbt.
+    let lpos = pos, cpos = pos, cbt = bt;
     for (;; lpos = pos) {
       // bits read, code
       const c = lm[bits16(dat, pos) & lms], sym = c >> 4;
       pos += c & 15;
       if (pos > tbts) {
+        if (resize && bt > buf.length) {
+          cbuf(bt + 131072), pos = cpos, bt = cbt;
+          continue;
+        }
         if (fst) err(0);
         break;
       }
       if (!c) err(2);
       if (sym < 256) buf[bt++] = sym;
       else if (sym == 256) {
+        if (resize && bt > buf.length) {
+          cbuf(bt + 131072), pos = cpos, bt = cbt;
+          continue;
+        }
         lpos = pos, lm = null;
         break;
       } else {
@@ -371,7 +385,13 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
           if (fst) err(0);
           break;
         }
-        if (resize) cbuf(bt + 131072);
+        if (resize) {
+          if (bt > buf.length) {
+            cbuf(bt + 131072), pos = cpos, bt = cbt;
+            continue;
+          }
+          cbuf(bt + 131072);
+        }
         const end = bt + add;
         if (bt < dt) {
           const shift = dl - dt, dend = Math.min(dt, end);
@@ -379,6 +399,7 @@ const inflt = (dat: Uint8Array, st: InflateState, buf?: Uint8Array, dict?: Uint8
           for (; bt < dend; ++bt) buf[bt] = dict[shift + bt];
         }
         for (; bt < end; ++bt) buf[bt] = buf[bt - dt];
+        cpos = pos, cbt = bt;
       }
     }
     st.l = lm, st.p = lpos, st.b = bt, st.f = final;
