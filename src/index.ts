@@ -2822,14 +2822,15 @@ const exfl = (ex?: ZHF['extra']) => {
 const z64es = (su: number, sc: number, lh: number) => Math.max(su, sc, lh) > 4294967295 ? lh < 0 ? 20 : 28 : 0;
 
 // write zip header
-const wzh = (d: Uint8Array, b: number, f: ZHF, fn: Uint8Array, u: boolean, c: number, ce: number, co?: Uint8Array) => {
+// dd: the entry is followed by a data descriptor (always the case when c < 0)
+const wzh = (d: Uint8Array, b: number, f: ZHF, fn: Uint8Array, u: boolean, c: number, ce: number, co?: Uint8Array, dd?: boolean) => {
   const fl = fn.length, col = co && co.length;
   let ex = f.extra, su = f.size;
   if (ex && ex[1]) err(9);
   wbytes(d, b, ce >= 0 ? 0x2014B50 : 0x4034B50), b += 4;
   if (ce >= 0) d[b++] = 20, d[b++] = f.os;
   d[b] = 20, b += 2; // spec compliance? what's that?
-  d[b++] = (f.flag << 1) | (c < 0 && 8), d[b++] = u && 8;
+  d[b++] = (f.flag << 1) | ((c < 0 || dd) && 8), d[b++] = u && 8;
   d[b++] = f.compression, d[b++] = f.compression >> 8;
   const dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
   if (y < 0 || y > 119) err(10);
@@ -3275,7 +3276,7 @@ export class Zip {
     let bt = 0, l = 0, tl = 0, p = 0;
     for (const f of this.u) tl += 46 + f.f.length + exfl(f.extra) + z64es(f.size, f.c, p) + (f.o ? f.o.length : 0), p += f.b;
     const out = new u8(tl + zfl(this.u.length, p));
-    for (const f of this.u) bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o), l += f.b;
+    for (const f of this.u) bt = wzh(out, bt, f, f.f, f.u, f.c, l, f.o, true), l += f.b;
     wzf(out, bt, p, this.u.length, tl, l);
     this.ondata(null, out, true);
     this.d = 2;
