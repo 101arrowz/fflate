@@ -27,3 +27,13 @@ filenames outside the Latin alphabet.
 > `optional` **filter?**: [`UnzipFileFilter`](../type-aliases/UnzipFileFilter.md)
 
 A filter function to extract only certain files from a ZIP archive
+
+***
+
+### unicodePath?
+
+> `optional` **unicodePath?**: `boolean`
+
+Prefer validated Info-ZIP Unicode Path extra fields for non-UTF-8 names.
+Defaults to false. Streaming extraction reads the local header's field.
+Invalid fields fall back to filenameDecoder or the default decoder.

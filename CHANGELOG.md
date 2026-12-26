@@ -1,3 +1,6 @@
+## Unreleased
+- Add opt-in reading of validated Info-ZIP Unicode Path extra fields in ZIP extraction APIs
+
 ## 0.8.4
 - Add Zip64 write support to streaming/non-streaming APIs (thanks to [@cyfung1031](https://github.com/cyfung1031): [#270](https://github.com/101arrowz/fflate/pull/270))
 - Expose modification time and file attributes in unzip APIs (thanks to [@NikolayMakhonin](https://github.com/NikolayMakhonin): [#285](https://github.com/101arrowz/fflate/pull/285))
