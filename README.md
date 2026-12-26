@@ -304,6 +304,13 @@ const decompressed = fflate.unzipSync(zipped, {
 });
 ```
 
+To read Info-ZIP Unicode Path extra fields in older ZIP archives, pass `{ unicodePath: true }`
+to `unzip` or `unzipSync`, or set `unzipper.unicodePath = true` before pushing data.
+The option is off by default. Only version 1 fields with a matching filename CRC32 and valid
+UTF-8 override the fallback name; invalid fields still use `filenameDecoder` when provided.
+The UTF-8 filename flag always takes precedence. Streaming extraction reads the local header,
+so it cannot use a Unicode field present only in the central directory.
+
 If you need extremely high performance or custom ZIP compression formats, you can use the highly-extensible ZIP streams. They take streams as both input and output. You can even use custom compression/decompression algorithms from other libraries, as long as they [are defined in the ZIP spec](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) (see section 4.4.5). If you'd like more info on using custom compressors, [feel free to ask](https://github.com/101arrowz/fflate/discussions).
 ```js
 // ZIP object

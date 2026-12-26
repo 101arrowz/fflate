@@ -2513,6 +2513,13 @@ export interface UnzipOptions {
    * filenames outside the Latin alphabet.
    */
   filenameDecoder?: UnzipFilenameDecoder;
+
+  /**
+   * Prefer validated Info-ZIP Unicode Path extra fields for non-UTF-8 names.
+   * Defaults to false. Streaming extraction reads the local header's field.
+   * Invalid fields fall back to filenameDecoder or the default decoder.
+   */
+  unicodePath?: boolean;
 }
 
 /**
@@ -2771,14 +2778,49 @@ const dbf = (l: number) => l == 1 ? 3 : l < 6 ? 2 : l == 9 ? 1 : 0;
 const slzh = (d: Uint8Array, b: number) => b + 30 + b2(d, b + 26) + b2(d, b + 28);
 
 // decode zip string
-const dzs = (d: Uint8Array, u: number, c?: UnzipFilenameDecoder) => u ? strFromU8(d) : c ? c(d) : strFromU8(d, true);
+const dzs = (d: Uint8Array, u: number, c?: UnzipFilenameDecoder, ex?: Uint8Array) => {
+  if (!u && ex) {
+    let checksum: number;
+    for (let i = 0; i + 4 <= ex.length;) {
+      const id = b2(ex, i), start = i + 4, end = start + b2(ex, i + 2);
+      if (end > ex.length) break;
+      if (id == 0x7075 && end - start >= 5 && ex[start] == 1) {
+        if (checksum == undefined) {
+          const check = crc();
+          check.p(d);
+          checksum = check.d() >>> 0;
+        }
+        const name = ex.subarray(start + 5, end);
+        if (b4(ex, start + 1) == checksum && validUTF8(name)) return dutf8(name).s;
+      }
+      i = end;
+    }
+  }
+  return u ? strFromU8(d) : c ? c(d) : strFromU8(d, true);
+};
+
+// Unlike strFromU8, Unicode Path fields must not replace malformed sequences.
+const validUTF8 = (d: Uint8Array) => {
+  for (let i = 0; i < d.length;) {
+    const c = d[i++];
+    if (c < 128) continue;
+    let n = c < 224 ? 1 : c < 240 ? 2 : 3;
+    if (c < 194 || c > 244 || i + n > d.length) return false;
+    const first = d[i];
+    if (first < 128 || first > 191 || c == 224 && first < 160 || c == 237 && first > 159
+      || c == 240 && first < 144 || c == 244 && first > 143) return false;
+    while (n--) if ((d[i++] & 192) != 128) return false;
+  }
+  return true;
+};
 
 // read zip date
 const rzd = (e: number) => new Date((e >> 25) + 1980, ((e >> 21) & 15) - 1, (e >> 16) & 31, (e >> 11) & 31, (e >> 5) & 63, (e & 31) << 1);
 
 // read zip header
-const zh = (d: Uint8Array, b: number, c: UnzipFilenameDecoder | undefined) => {
-  const fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = dzs(d.subarray(b + 46, b + 46 + fnl), b2(d, b + 8) & 2048, c), es = b + 46 + fnl;
+const zh = (d: Uint8Array, b: number, c: UnzipFilenameDecoder | undefined, up?: boolean) => {
+  const fnl = b2(d, b + 28), efl = b2(d, b + 30), es = b + 46 + fnl;
+  const fn = dzs(d.subarray(b + 46, es), b2(d, b + 8) & 2048, c, up ? d.subarray(es, es + efl) : undefined);
   const [sc, su, off] = z64hs(d, es, efl, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42));
   return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), b4(d, b + 38), off] as const;
 }
@@ -3757,7 +3799,8 @@ export class Unzip {
               this.k[0] = chks;
               f = 2;
               const mtm = rzd(b4(buf, i + 10)), lsc = b4(buf, i + 18), lsu = b4(buf, i + 22);
-              const fn = dzs(buf.subarray(i + 30, i += 30 + fnl), u, this.filenameDecoder);
+              const name = buf.subarray(i + 30, i += 30 + fnl);
+              const fn = dzs(name, u, this.filenameDecoder, this.unicodePath ? buf.subarray(i, i + es) : undefined);
               let [sc, su,, z64] = z64hs(buf, i, es, lsc, lsu, 0);
               if (dd) sc = -1 - z64;
               i += es;
@@ -3837,6 +3880,13 @@ export class Unzip {
    * filenames outside the Latin alphabet.
    */
   filenameDecoder?: UnzipFilenameDecoder;
+
+  /**
+   * Prefer validated Info-ZIP Unicode Path extra fields for non-UTF-8 names.
+   * Defaults to false. Streaming extraction reads the local header's field.
+   * Invalid fields fall back to filenameDecoder or the default decoder.
+   */
+  unicodePath?: boolean;
 }
 
 const mt = typeof queueMicrotask == 'function' ? queueMicrotask : typeof setTimeout == 'function' ? setTimeout : (fn: Function) => { fn(); };
@@ -3903,7 +3953,7 @@ export function unzip(data: Uint8Array, opts: AsyncUnzipOptions | UnzipCallback,
       }
 
       try {
-        const [c, mtm, sc, su, tfn, no, ea, off] = zh(data, o, fnd), b = slzh(data, off);
+        const [c, mtm, sc, su, tfn, no, ea, off] = zh(data, o, fnd, opts && (opts as UnzipOptions).unicodePath), b = slzh(data, off);
         fn = tfn;
         o = no;
         if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
@@ -3963,7 +4013,7 @@ export function unzipSync(data: Uint8Array, opts?: UnzipOptions) {
   const fltr = opts && opts.filter;
   const fnd = opts && opts.filenameDecoder;
   for (let i = 0; i < c; ++i) {
-    const [c, mtm, sc, su, fn, no, ea, off] = zh(data, o, fnd), b = slzh(data, off);
+    const [c, mtm, sc, su, fn, no, ea, off] = zh(data, o, fnd, opts && (opts as UnzipOptions).unicodePath), b = slzh(data, off);
     o = no;
     if (o > l || b + sc > l || c == 8 && su > sc * 1032) err(13);
     if (!fltr || fltr({

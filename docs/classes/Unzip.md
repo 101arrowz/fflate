@@ -56,6 +56,16 @@ filenames outside the Latin alphabet.
 
 The handler to call whenever a file is discovered
 
+***
+
+### unicodePath?
+
+> `optional` **unicodePath?**: `boolean`
+
+Prefer validated Info-ZIP Unicode Path extra fields for non-UTF-8 names.
+Defaults to false. Streaming extraction reads the local header's field.
+Invalid fields fall back to filenameDecoder or the default decoder.
+
 ## Methods
 
 ### push()
